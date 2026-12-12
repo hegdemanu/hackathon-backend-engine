@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alert engine</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/ui/css/app.css">
+  <script type="module" src="/ui/js/main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Alert engine</h1>
+    <form id="user-form" class="user-form">
+      <label for="user-id">Trader</label>
+      <input id="user-id" autocomplete="username" required>
+      <button type="submit" class="secondary">Open</button>
+    </form>
+    <a class="muted small" href="/openapi.json" target="_blank" rel="noopener">API</a>
+  </header>
+
+  <main class="layout">
+    <section id="new-rule" class="panel">
+      <h2>New alert</h2>
+      <div id="templates" class="templates" aria-label="Templates"></div>
+      <form novalidate>
+        <div class="row">
+          <label>Name <input id="rule-name" placeholder="EUR/USD breaks 1.085" maxlength="200"></label>
+          <label>Symbols <input id="rule-symbols" placeholder="EUR/USD, BTC/USD" required></label>
+        </div>
+        <div id="rule-builder" class="builder"></div>
+        <div class="preview-box">
+          <span id="rule-mode" class="badge"></span>
+          <p id="rule-sentence" class="sentence"></p>
+          <p id="rule-policy" class="muted small"></p>
+          <details>
+            <summary class="muted small">JSON sent to the API</summary>
+            <pre id="rule-json"></pre>
+          </details>
+        </div>
+        <p id="rule-error" class="error" role="alert" hidden></p>
+        <p id="rule-saved" class="success" role="status" hidden></p>
+        <button id="rule-submit" type="submit">Create alert</button>
+      </form>
+    </section>
+
+    <section id="rules" class="panel">
+      <h2>Active alerts <span id="rules-count" class="count">0</span></h2>
+      <p id="rules-error" class="error" role="alert" hidden></p>
+      <ul id="rules-list" class="cards"></ul>
+    </section>
+
+    <section id="alerts" class="panel">
+      <h2>Fired</h2>
+      <div class="feed-bar">
+        <span id="alerts-status" class="muted small" aria-live="polite"></span>
+        <button id="alerts-notify" type="button" class="link">Notify me on desktop</button>
+      </div>
+      <ul id="alerts-list" class="feed"></ul>
+    </section>
+  </main>
+</body>
+</html>

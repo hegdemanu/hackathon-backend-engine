@@ -105,8 +105,8 @@ func NewService(db *bolt.DB) *Service {
 
 // RuleAdded implements rule.Listener.
 func (s *Service) RuleAdded(r *rule.Rule) {
-	if r.Daily() {
-		return // needs daily data; never decided by ticks
+	if r.Condition == nil || r.Daily() {
+		return // an event rule, or needs daily data: never decided by ticks
 	}
 	newLive := false
 	for _, sym := range r.Symbols {

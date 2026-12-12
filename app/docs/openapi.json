@@ -415,12 +415,31 @@
           },
           "condition": {
             "$ref": "#/components/schemas/Condition"
+          },
+          "event": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "news"
+                ]
+              },
+              "match": {
+                "type": "string",
+                "description": "Only items whose title contains this, ignoring case"
+              }
+            },
+            "description": "Instead of condition: fire once for each news item (press release) published after the rule was created. Alerts carry the headline in message."
           }
         },
         "required": [
-          "symbols",
-          "condition"
-        ]
+          "symbols"
+        ],
+        "description": "Give exactly one of condition or event."
       },
       "Rule": {
         "allOf": [
@@ -625,6 +644,10 @@
               "type": "number"
             },
             "description": "Operand values at firing"
+          },
+          "message": {
+            "type": "string",
+            "description": "Headline of a news alert"
           }
         }
       }

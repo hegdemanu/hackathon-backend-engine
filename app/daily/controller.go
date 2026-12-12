@@ -1,4 +1,4 @@
-package backtest
+package daily
 
 import (
 	"net/http"
@@ -46,7 +46,7 @@ func (ctl *Controller) run(c *gin.Context) {
 		httpx.Fail(c, err)
 		return
 	}
-	alerts, err := ctl.svc.Run(c.Request.Context(), r, days)
+	alerts, err := ctl.svc.Backtest(c.Request.Context(), r, days)
 	if err != nil {
 		httpx.Fail(c, err)
 		return

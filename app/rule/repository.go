@@ -97,6 +97,9 @@ func decode(v []byte) (*Rule, error) {
 	if err := json.Unmarshal(v, &rl); err != nil {
 		return nil, fmt.Errorf("decode rule: %w", err)
 	}
+	if rl.Event != nil {
+		return &rl, nil
+	}
 	cond, err := ParseCondition(rl.Raw)
 	if err != nil {
 		return nil, fmt.Errorf("stored rule %s: %w", rl.ID, err)

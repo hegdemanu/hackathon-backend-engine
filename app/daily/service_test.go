@@ -1,4 +1,4 @@
-package backtest
+package daily
 
 import (
 	"bytes"
@@ -75,8 +75,9 @@ func TestPublicDailyCases(t *testing.T) {
 	}
 	readJSON(t, "testdata/public_cases.json", &cases)
 
-	svc := NewService(&fx)
-	svc.now = func() time.Time { return time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC) }
+	loader := NewLoader(&fx)
+	loader.now = func() time.Time { return time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC) }
+	svc := NewService(loader)
 	for _, c := range append(cases.Daily, cases.Fundamentals...) {
 		t.Run(c.ID, func(t *testing.T) {
 			r, err := rule.Parse("u", bytes.NewReader(c.Rule))
@@ -88,7 +89,7 @@ func TestPublicDailyCases(t *testing.T) {
 					t.Skipf("no candles for %s in the fixture", s)
 				}
 			}
-			alerts, err := svc.Run(context.Background(), r, c.Days)
+			alerts, err := svc.Backtest(context.Background(), r, c.Days)
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}

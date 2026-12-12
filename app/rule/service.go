@@ -54,6 +54,7 @@ type createRequest struct {
 	Name      string          `json:"name"`
 	Symbols   []string        `json:"symbols"`
 	Condition json.RawMessage `json:"condition"`
+	Event     *Event          `json:"event"`
 }
 
 // Parse validates a create request body into a rule without saving it.
@@ -77,8 +78,17 @@ func Parse(userID string, body io.Reader) (*Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(req.Condition) == 0 || string(req.Condition) == "null" {
-		return nil, apperr.Invalid("condition is required, for example {\"left\": {\"price\": {}}, \"op\": \"gt\", \"right\": {\"value\": 1.085}}")
+	hasCondition := len(req.Condition) > 0 && string(req.Condition) != "null"
+	switch {
+	case req.Event != nil && hasCondition:
+		return nil, apperr.Invalid("a rule has either \"condition\" or \"event\", not both")
+	case req.Event != nil:
+		if !eventTypes[req.Event.Type] {
+			return nil, apperr.Invalid("event.type %q is not supported; use \"news\"", req.Event.Type)
+		}
+		return &Rule{UserID: userID, Name: req.Name, Symbols: symbols, Event: req.Event}, nil
+	case !hasCondition:
+		return nil, apperr.Invalid("condition is required, for example {\"left\": {\"price\": {}}, \"op\": \"gt\", \"right\": {\"value\": 1.085}}; or use {\"event\": {\"type\": \"news\"}}")
 	}
 	cond, err := ParseCondition(req.Condition)
 	if err != nil {

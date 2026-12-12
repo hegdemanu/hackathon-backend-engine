@@ -13,4 +13,6 @@ type Alert struct {
 	TriggeredAt time.Time          `json:"triggered_at"`
 	DetectedAt  time.Time          `json:"detected_at"`
 	Values      map[string]float64 `json:"values"`
+	// Message describes an event alert, such as a news headline.
+	Message string `json:"message,omitempty"`
 }

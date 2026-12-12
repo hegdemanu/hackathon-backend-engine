@@ -11,10 +11,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/app/alert"
-	"github.com/hegdemanu/hackathon-backend/app/backtest"
+	"github.com/hegdemanu/hackathon-backend/app/daily"
 	"github.com/hegdemanu/hackathon-backend/app/docs"
+	"github.com/hegdemanu/hackathon-backend/app/news"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
 	"github.com/hegdemanu/hackathon-backend/app/stream"
+	"github.com/hegdemanu/hackathon-backend/app/web"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/hegdemanu/hackathon-backend/internal/store"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
@@ -42,7 +44,7 @@ func serve(*cobra.Command, []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	db, err := store.Open(cfg.DBPath, rule.Bucket, alert.Bucket, stream.StateBucket, stream.SymbolBucket)
+	db, err := store.Open(cfg.DBPath, rule.Bucket, alert.Bucket, stream.StateBucket, stream.SymbolBucket, daily.StateBucket, news.SeenBucket)
 	if err != nil {
 		return err
 	}
@@ -52,6 +54,11 @@ func serve(*cobra.Command, []string) error {
 	rules := rule.NewService(rule.NewRepository(db))
 	streamSvc := stream.NewService(db)
 	rules.Subscribe(streamSvc)
+	loader := daily.NewLoader(td)
+	dailyWorker := daily.NewWorker(loader, daily.NewRepository(db), cfg.DailyEvery, cfg.DailyConcurrency)
+	rules.Subscribe(dailyWorker)
+	newsWorker := news.NewWorker(td, news.NewRepository(db), cfg.NewsEvery, cfg.DailyConcurrency)
+	rules.Subscribe(newsWorker)
 	if cfg.APIKey != "" {
 		streamSvc.UseHistory(ctx, td)
 	}
@@ -61,6 +68,8 @@ func serve(*cobra.Command, []string) error {
 	streamSvc.StartWorkers(ctx, cfg.TickShards)
 	go streamSvc.RunFlusher(ctx, cfg.FlushEvery)
 	if cfg.APIKey != "" {
+		go dailyWorker.Run(ctx)
+		go newsWorker.Run(ctx)
 		go stream.NewFeed(streamSvc, cfg.WSURL, cfg.APIKey).Run(ctx)
 	} else {
 		slog.Warn(envAPIKey + " is not set: no live stream, backtests will fail")
@@ -68,7 +77,7 @@ func serve(*cobra.Command, []string) error {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router(rules, streamSvc, alert.NewRepository(db), backtest.NewService(td)),
+		Handler:           router(rules, streamSvc, alert.NewRepository(db), daily.NewService(loader)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 	}
 	errc := make(chan error, 1)
@@ -102,7 +111,7 @@ func loadRules(rules *rule.Service, streamSvc *stream.Service) error {
 }
 
 // router builds the HTTP API with an explicit middleware chain.
-func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *backtest.Service) *gin.Engine {
+func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(httpx.Recovery(), httpx.Logger())
@@ -112,9 +121,10 @@ func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Reposi
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "stream_symbols": symbols, "stream_rules": n})
 	})
 	docs.Register(r)
+	web.Register(r)
 	rule.NewController(rules).Register(r)
 	alert.NewController(alerts).Register(r)
-	backtest.NewController(rules, bt).Register(r)
+	daily.NewController(rules, bt).Register(r)
 	stream.NewController(streamSvc).Register(r)
 	return r
 }

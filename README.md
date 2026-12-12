@@ -32,9 +32,12 @@ python3 evals/run_evals.py --url http://localhost:8080
 | 1 Daily | done: price and any API indicator on `1day`, `all`/`any` nested, `backtest` |
 | 2 Stream | done: WebSocket prices, one alert per crossing, `/eval/ticks` on the same code path |
 | 3 Restart | done: rules, rule state, alerts and EVAL candles are on disk; the stream reconnects in at most 5 s |
-| 4 Stream indicators | built: candles from ticks, incremental sma/ema/rsi/macd/bbands/roc, warm-up from `/time_series` (500 candles); not yet checked against the API |
+| 4 Stream indicators | done: candles from ticks, incremental sma/ema/rsi/macd/bbands/roc, warm-up from `/time_series` (500 candles); an integration test (`go test -tags integration ./app/indicator/`) matches the API within 0.0002% on BTC/USD and EUR/USD, 1min/5min/1h |
 | 5 Scale | built: per-symbol index and locks, sharded workers, bounded memory, load test below |
 | 6 Fundamentals | done: `field` on any endpoint, compared with values or other fields |
+| 7 Daily at scale | built: a worker checks each daily rule once per new closed candle (hourly pass, new rules at once); one cached call per symbol and operand serves every rule; all calls share the credit limiter |
+| 8 Earnings and news | built: earnings through `field` (`earnings.earnings.0.surprise_prc`); news rules `{"event": {"type": "news", "match": "..."}}` fire once per press release published after the rule was created |
+| 9 UI | built: trader UI at `/`, served from the same binary (`app/web`) |
 
 ## How rules are found for a tick
 
@@ -52,7 +55,7 @@ A rule fires when its condition goes from false to true, and re-arms only after 
 
 ## How credits are spent
 
-All REST calls go through one limiter of `CREDITS_PER_MINUTE` per wall-clock minute. On a 429 the limiter marks the minute as spent and every caller waits for the next minute. Responses are cached for ten minutes and concurrent identical requests share one call, so many rules on the same symbol cost one credit. A backtest costs, per symbol, one `time_series` call, one call per distinct indicator and one per fundamentals endpoint. Stream warm-up costs one call per (symbol, interval).
+All REST calls go through one limiter of `CREDITS_PER_MINUTE` per wall-clock minute. On a 429 the limiter marks the minute as spent and every caller waits for the next minute. Responses are cached for ten minutes and concurrent identical requests share one call, so many rules on the same symbol cost one credit. A backtest or a daily check costs, per symbol, one `time_series` call, one call per distinct indicator and one per fundamentals endpoint, shared by every rule on that symbol. Daily rules are rechecked hourly; news is polled every five minutes, one call per symbol with news rules. Stream warm-up costs one call per (symbol, interval). The stream itself is WebSocket and costs no REST credits.
 
 ## Scale
 
@@ -74,7 +77,9 @@ cmd/                 cobra run modes (serve, loadtest) and env config
 app/rule/            rule schema, validation, evaluator, operators, operands, CRUD
 app/indicator/       incremental stream indicators
 app/stream/          per-symbol state, threshold index, eval ticks, WebSocket feed
-app/backtest/        daily replay of a rule with the same evaluator
+app/daily/           daily candles: backtests and the live daily worker
+app/news/            news event rules
+app/web/             trader UI, embedded
 app/alert/           alert storage and listing
 internal/twelvedata/ REST client, credit limiter, cache
 ```
@@ -86,5 +91,5 @@ A new operator is one entry in `operators` (`app/rule/condition.go`). A new oper
 - A stock's daily candle counts as closed after 16:00 in the exchange's time zone. Crypto and forex candles close at midnight UTC.
 - Multi-output indicators use the series named like the indicator (`macd`, `middle_band`) unless the operand sets `"output"`.
 - A rule that mixes intraday indicators with `1day` indicators or fields is rejected. Price-only rules run on both the stream and backtests.
-- Daily rules are backtested; live daily alerting is not built yet.
+- A new daily rule is checked against the latest closed candle at once, and fires if its condition is already true there, like a new stream rule on its first tick.
 - Twelve Data's WebSocket timestamps are rounded down to the minute, so a live tick's `triggered_at` is its arrival time (never earlier than the provider's timestamp). Eval ticks keep their own timestamps.

@@ -28,6 +28,9 @@ type config struct {
 	CreditsPerMinute  int
 	TickShards        int
 	CacheTTL          time.Duration
+	DailyEvery        time.Duration
+	DailyConcurrency  int
+	NewsEvery         time.Duration
 	FlushEvery        time.Duration
 	ShutdownTimeout   time.Duration
 	ReadHeaderTimeout time.Duration
@@ -43,8 +46,15 @@ const (
 	defaultShards           = 64
 	// Daily data changes once a day; ten minutes keeps backtests cheap
 	// without serving a stale close for long after it changes.
-	defaultCacheTTL          = 10 * time.Minute
-	defaultFlushEvery        = time.Second
+	defaultCacheTTL   = 10 * time.Minute
+	defaultFlushEvery = time.Second
+	// Daily rules are rechecked hourly: a new candle is seen within an hour
+	// of the close, and thousands of symbols stay well inside the credits.
+	defaultDailyEvery       = time.Hour
+	defaultDailyConcurrency = 8
+	// News is polled every five minutes: one credit per symbol with news
+	// rules, so 1,000 such symbols cost 200 credits a minute.
+	defaultNewsEvery         = 5 * time.Minute
 	defaultShutdownTimeout   = 10 * time.Second
 	defaultReadHeaderTimeout = 10 * time.Second
 )
@@ -57,6 +67,9 @@ func loadConfig() (config, error) {
 		RESTURL:           env(envRESTURL, defaultRESTURL),
 		WSURL:             env(envWSURL, defaultWSURL),
 		CacheTTL:          defaultCacheTTL,
+		DailyEvery:        defaultDailyEvery,
+		DailyConcurrency:  defaultDailyConcurrency,
+		NewsEvery:         defaultNewsEvery,
 		FlushEvery:        defaultFlushEvery,
 		ShutdownTimeout:   defaultShutdownTimeout,
 		ReadHeaderTimeout: defaultReadHeaderTimeout,

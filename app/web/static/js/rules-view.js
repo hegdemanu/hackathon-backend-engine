@@ -1,0 +1,118 @@
+// The list of a trader's active rules, each with its sentence, where it runs,
+// when it last fired, a 30-day backtest preview and delete.
+
+import { backtest, deleteRule } from "./api.js";
+import { BACKTEST_DAYS } from "./config.js";
+import { canBacktest, describeCondition, ruleMode } from "./condition.js";
+import { clear, h } from "./dom.js";
+import { formatAgo, formatDate, formatDateTime } from "./format.js";
+
+const DELETE_CONFIRM_MS = 3000;
+
+export class RulesView {
+  constructor(root, { getUser }) {
+    this.list = root.querySelector("#rules-list");
+    this.count = root.querySelector("#rules-count");
+    this.getUser = getUser;
+    this.rules = [];
+    this.lastFired = new Map(); // rule_id -> triggered_at of its latest alert
+    this.previews = new Map(); // rule_id -> element showing its backtest
+  }
+
+  setRules(rules) {
+    this.rules = [...rules].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    this.previews.clear();
+    this.render();
+  }
+
+  // add shows a new rule and, when daily candles can replay it, runs its
+  // backtest right away so the trader sees how often it would fire.
+  add(rule) {
+    this.rules.unshift(rule);
+    this.render();
+    if (canBacktest(rule.condition)) this.preview(rule, this.previews.get(rule.rule_id));
+  }
+
+  noteAlerts(alerts) {
+    for (const a of alerts) {
+      const prev = this.lastFired.get(a.rule_id);
+      if (!prev || a.triggered_at > prev) this.lastFired.set(a.rule_id, a.triggered_at);
+    }
+    this.render();
+  }
+
+  render() {
+    this.count.textContent = String(this.rules.length);
+    clear(this.list);
+    if (!this.rules.length) {
+      this.list.append(h("li", { class: "empty" }, "No alerts yet. Start from a template or build one on the left."));
+      return;
+    }
+    this.list.append(...this.rules.map((rule) => this.card(rule)));
+  }
+
+  card(rule) {
+    const mode = ruleMode(rule.condition);
+    const fired = this.lastFired.get(rule.rule_id);
+    const preview = this.previews.get(rule.rule_id) ?? h("div", { class: "preview" });
+    this.previews.set(rule.rule_id, preview);
+    return h("li", { class: "card" },
+      h("div", { class: "card-head" },
+        h("strong", {}, rule.name || rule.symbols.join(", ")),
+        h("span", { class: "badge", "data-mode": mode.badge.toLowerCase(), title: mode.hint }, mode.badge)),
+      h("p", { class: "sentence" }, describeCondition(rule.condition)),
+      h("div", { class: "meta" },
+        h("span", { class: "symbols" }, rule.symbols.map((s) => h("span", { class: "symbol" }, s))),
+        h("span", { title: fired ? formatDateTime(fired) : "" }, fired ? `Last fired ${formatAgo(fired)}` : "Not fired yet")),
+      h("div", { class: "card-actions" },
+        canBacktest(rule.condition)
+          ? h("button", { type: "button", class: "secondary", onclick: () => this.preview(rule, preview) }, `Preview last ${BACKTEST_DAYS} days`)
+          : h("span", { class: "muted" }, "Intraday indicators: no daily backtest"),
+        this.deleteButton(rule)),
+      preview);
+  }
+
+  async preview(rule, el) {
+    el.replaceChildren(h("span", { class: "muted" }, "Replaying daily candles…"));
+    try {
+      const alerts = await backtest(this.getUser(), rule.rule_id);
+      el.replaceChildren(backtestSummary(alerts));
+    } catch (err) {
+      el.replaceChildren(h("span", { class: "error" }, err.message));
+    }
+  }
+
+  deleteButton(rule) {
+    let armed = null;
+    const button = h("button", { type: "button", class: "danger" }, "Delete");
+    button.addEventListener("click", async () => {
+      if (!armed) {
+        button.textContent = "Click again to delete";
+        armed = setTimeout(() => { armed = null; button.textContent = "Delete"; }, DELETE_CONFIRM_MS);
+        return;
+      }
+      clearTimeout(armed);
+      button.disabled = true;
+      try {
+        await deleteRule(this.getUser(), rule.rule_id);
+        this.rules = this.rules.filter((r) => r.rule_id !== rule.rule_id);
+        this.render();
+      } catch (err) {
+        button.disabled = false;
+        button.textContent = err.message;
+      }
+    });
+    return button;
+  }
+}
+
+function backtestSummary(alerts) {
+  const times = alerts.length === 1 ? "once" : `${alerts.length} times`;
+  const headline = alerts.length
+    ? `Would have fired ${times} in the last ${BACKTEST_DAYS} trading days.`
+    : `Would not have fired in the last ${BACKTEST_DAYS} trading days.`;
+  return h("div", {},
+    h("p", { class: "headline" }, headline),
+    alerts.length > 0 && h("ul", { class: "hits" }, alerts.map((a) =>
+      h("li", {}, h("span", { class: "symbol" }, a.symbol), " ", formatDate(a.triggered_at)))));
+}

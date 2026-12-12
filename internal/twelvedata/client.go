@@ -298,6 +298,32 @@ func firstSeries(row map[string]string) string {
 	return keys[0]
 }
 
+// NewsItem is one press release.
+type NewsItem struct {
+	ID       string    `json:"id"`
+	Datetime time.Time `json:"datetime"`
+	Title    string    `json:"title"`
+}
+
+// endpointPressReleases serves company press releases, newest first.
+const endpointPressReleases = "press_releases"
+
+// News returns a symbol's latest press releases, newest first. Not cached:
+// freshness is the point.
+func (c *Client) News(ctx context.Context, symbol string, size int) ([]NewsItem, error) {
+	body, err := c.fetch(ctx, endpointPressReleases, map[string]string{paramSymbol: symbol, paramOutputSize: strconv.Itoa(size)})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Items []NewsItem `json:"press_releases"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", endpointPressReleases, err)
+	}
+	return resp.Items, nil
+}
+
 // Fundamentals returns the decoded response of a fundamentals endpoint, or
 // nil when the API has no such data for the symbol.
 func (c *Client) Fundamentals(ctx context.Context, endpoint, symbol string) (any, error) {
