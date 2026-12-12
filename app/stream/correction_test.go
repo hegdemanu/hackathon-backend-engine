@@ -37,7 +37,8 @@ func TestCorrectionUpdatesClosedCandleWithoutFiring(t *testing.T) {
 		t.Fatal("a correction saved something, want no evaluation")
 	}
 	st.mu.Lock()
-	sma, price := st.cur[smaKey], st.cur[rule.PriceKey]
+	sma, _ := st.value(smaKey)
+	price, _ := st.value(rule.PriceKey)
 	st.mu.Unlock()
 	if sma != 20 || price != 14 {
 		t.Fatalf("after correction sma %v price %v, want sma 20 and the latest price 14 kept", sma, price)
@@ -51,7 +52,7 @@ func TestCorrectionUpdatesClosedCandleWithoutFiring(t *testing.T) {
 func TestCorrectionLeavesOpenAndLongerCandlesAlone(t *testing.T) {
 	ss := newSeriesSet()
 	ss.require(newRule(t, "r", liveSMA2))
-	snap := rule.MapSnapshot{}
+	snap := mapSink{}
 	ss.update(liveTickAt(t0, time.Second, 10), snap)
 	if ss.correct(t0, 99) {
 		t.Fatal("corrected the open candle")

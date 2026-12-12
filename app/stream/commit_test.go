@@ -41,8 +41,8 @@ func TestShutdownSavesQueuedAlerts(t *testing.T) {
 	restarted := NewService(db)
 	restarted.RuleAdded(newRule(t, "cross", liveCross))
 	st := restarted.lookup("BTC/USD")
-	if !st.hasTick || st.cur[rule.PriceKey] != 11 {
-		t.Fatalf("market state after restart = %+v, want the last tick saved", st.cur)
+	if price, _ := st.value(rule.PriceKey); !st.hasTick || price != 11 {
+		t.Fatalf("price after restart = %v, want the last tick's 11 saved", price)
 	}
 }
 

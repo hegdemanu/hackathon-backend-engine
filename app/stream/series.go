@@ -148,8 +148,13 @@ func (ss *seriesSet) warm(interval string, bars []twelvedata.Bar, now time.Time)
 	return n > 0 && !s.history[n-1].Start.Add(s.interval.Duration).Before(boundary)
 }
 
+// valueSink receives indicator values by operand key.
+type valueSink interface {
+	setValue(key string, v float64)
+}
+
 // update feeds a tick and writes indicator values into snap.
-func (ss *seriesSet) update(t Tick, snap rule.MapSnapshot) {
+func (ss *seriesSet) update(t Tick, snap valueSink) {
 	for _, s := range ss.byInterval {
 		start := t.candleTime().UTC().Truncate(s.interval.Duration)
 		switch {
@@ -169,16 +174,16 @@ func (ss *seriesSet) update(t Tick, snap rule.MapSnapshot) {
 }
 
 // values writes the indicators' current values into snap.
-func (ss *seriesSet) values(snap rule.MapSnapshot) {
+func (ss *seriesSet) values(snap valueSink) {
 	for _, s := range ss.byInterval {
 		s.values(snap)
 	}
 }
 
-func (s *series) values(snap rule.MapSnapshot) {
+func (s *series) values(snap valueSink) {
 	for key, c := range s.calcs {
 		if v, ok := c.impl.Value(); ok {
-			snap[key] = v
+			snap.setValue(key, v)
 		}
 	}
 }
