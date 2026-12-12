@@ -62,6 +62,8 @@ type Service struct {
 	now     func() time.Time
 
 	shards  []chan Tick         // live ticks, partitioned by symbol
+	commit  *committer          // the one writer of live ticks' alerts and state
+	workers sync.WaitGroup      // shard workers and the committer
 	observe func(time.Duration) // optional: receive-to-saved latency of a tick
 
 	preloaded map[string]bool // active rule states read in one pass at startup
@@ -107,6 +109,7 @@ func NewService(db *bolt.DB) *Service {
 		symbols: make(map[string]*symbolState),
 		changed: make(chan struct{}, 1),
 		now:     time.Now,
+		commit:  newCommitter(db),
 	}
 }
 
@@ -148,6 +151,9 @@ func (s *Service) RuleDeleted(r *rule.Rule) {
 		}
 		s.mu.Unlock()
 	}
+	// A write the committer has not saved yet can still put a state key back
+	// after this. Such a key names a rule that no longer exists, so nothing
+	// reads it; rule ids are never reused.
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(StateBucket))
 		for _, sym := range r.Symbols {
@@ -259,69 +265,118 @@ func (s *Service) lookup(sym string) *symbolState {
 }
 
 // Ingest applies one live tick. Ticks older than the symbol's last tick are
-// dropped: the provider can resend after a reconnect.
+// dropped: the provider can resend after a reconnect. Every tick is reported
+// to the latency observer once: right away if it saves nothing, otherwise
+// by the committer after its alerts are saved.
 func (s *Service) Ingest(t Tick) {
+	if !s.apply(t) {
+		s.observeSince(t.Received)
+	}
+}
+
+// apply evaluates t and queues what it must save. It reports whether it
+// queued a write.
+func (s *Service) apply(t Tick) bool {
 	st := s.lookup(t.Symbol)
 	if st == nil {
-		return
+		return false
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.hasTick && t.Time.Before(st.last) {
-		return
+		return false
 	}
 	fired, changed := st.apply(t, s.now)
 	s.warmStale(st)
 	if len(fired) == 0 && len(changed) == 0 {
-		st.dirty = true // saved by the next Flush
-		return
+		return false // market state is left to Flush
 	}
-	// Batch shares one fsync between the shard workers saving at once.
-	// Market state is left to Flush: only alerts and rule state must be
-	// saved before the next tick.
-	st.dirty = true
-	err := s.db.Batch(func(tx *bolt.Tx) error {
-		return persist(tx, fired, changed, nil)
+	s.commit.enqueue(write{
+		apply:    func(tx *bolt.Tx) error { return persist(tx, fired, changed, nil) },
+		received: t.Received,
 	})
-	if err != nil {
-		slog.Error("persist tick", "symbol", t.Symbol, "err", err)
+	return true
+}
+
+func (s *Service) observeSince(received time.Time) {
+	if s.observe != nil && !received.IsZero() {
+		s.observe(time.Since(received))
 	}
 }
 
-// StartWorkers starts n shard workers for live ticks. A symbol always maps
-// to the same worker, so its ticks stay in order, and different symbols are
-// evaluated in parallel. Channels are bounded: a slow disk slows the feed
-// instead of growing memory.
-func (s *Service) StartWorkers(ctx context.Context, n int) {
+// Sync waits until every live tick queued so far is saved.
+func (s *Service) Sync() error {
+	return s.commit.save(func(*bolt.Tx) error { return nil })
+}
+
+// Start starts the committer, n shard workers for live ticks and the
+// market-state flusher. A symbol always maps to the same worker, so its
+// ticks stay in order, and different symbols are evaluated in parallel.
+// Queues are bounded: a slow disk slows the feed instead of growing memory.
+// When ctx ends the workers stop, market state is flushed and the committer
+// saves what is queued; Wait returns after that.
+func (s *Service) Start(ctx context.Context, n int, flushEvery time.Duration) {
+	var producers sync.WaitGroup
 	s.shards = make([]chan Tick, n)
 	for i := range s.shards {
 		ch := make(chan Tick, shardBuffer)
 		s.shards[i] = ch
-		go func() {
+		producers.Go(func() {
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case t := <-ch:
 					s.Ingest(t)
-					if s.observe != nil && !t.Received.IsZero() {
-						s.observe(time.Since(t.Received))
-					}
 				}
 			}
-		}()
+		})
+	}
+	producers.Go(func() { s.runFlusher(ctx, flushEvery) })
+	s.workers.Go(s.commit.run)
+	s.workers.Go(func() {
+		producers.Wait()
+		if err := s.Flush(); err != nil {
+			slog.Error("final flush", "err", err)
+		}
+		s.commit.close()
+	})
+}
+
+// runFlusher saves symbol market state every interval until ctx ends.
+func (s *Service) runFlusher(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := s.Flush(); err != nil {
+				slog.Error("flush", "err", err)
+			}
+		}
 	}
 }
 
-// Submit hands a live tick to its symbol's worker.
-func (s *Service) Submit(t Tick) {
+// Wait blocks until the workers started by Start have stopped.
+func (s *Service) Wait() { s.workers.Wait() }
+
+// Submit hands a live tick to its symbol's worker, waiting while that
+// worker's queue is full. It gives up when ctx ends, since the workers stop
+// then too.
+func (s *Service) Submit(ctx context.Context, t Tick) {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(t.Symbol))
-	s.shards[h.Sum32()%uint32(len(s.shards))] <- t
+	select {
+	case s.shards[h.Sum32()%uint32(len(s.shards))] <- t:
+	case <-ctx.Done():
+	}
 }
 
-// Observe sets a callback for each live tick's processing latency.
-func (s *Service) Observe(fn func(time.Duration)) { s.observe = fn }
+// Observe sets a callback for each live tick's receive-to-saved latency.
+// Call it before Start.
+func (s *Service) Observe(fn func(time.Duration)) { s.observe, s.commit.observe = fn, fn }
 
 // IngestBatch applies eval ticks all or nothing: every tick is validated
 // before any is applied, and the call returns after alerts are saved.
@@ -474,7 +529,8 @@ func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols [
 
 // Flush saves the market state of symbols that ticked since the last save.
 // Rule state and alerts are saved on every change; this only keeps the
-// previous price fresh for crossings after a restart.
+// previous price fresh for crossings after a restart. It goes through the
+// committer, after the alerts and rule state of the same ticks.
 func (s *Service) Flush() error {
 	s.mu.RLock()
 	all := make([]*symbolState, 0, len(s.symbols))
@@ -501,7 +557,7 @@ func (s *Service) Flush() error {
 	if len(items) == 0 {
 		return nil
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.commit.save(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(SymbolBucket))
 		for _, it := range items {
 			if err := b.Put([]byte(it.sym), it.data); err != nil {

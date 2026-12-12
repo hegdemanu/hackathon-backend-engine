@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/gin-gonic/gin"
@@ -71,12 +72,17 @@ func serve(*cobra.Command, []string) error {
 	if err := loadRules(rules, streamSvc); err != nil {
 		return err
 	}
-	streamSvc.StartWorkers(ctx, cfg.TickShards)
-	go streamSvc.RunFlusher(ctx, cfg.FlushEvery)
+	// Every background goroutine is joined before the deferred db.Close,
+	// so a shutdown never cuts a write short.
+	streamSvc.Start(ctx, cfg.TickShards, cfg.FlushEvery)
+	defer streamSvc.Wait()
+	var background sync.WaitGroup
+	defer background.Wait()
+	defer stop()
 	if cfg.APIKey != "" {
-		go dailyWorker.Run(ctx)
-		go newsWorker.Run(ctx)
-		go stream.NewFeed(streamSvc, cfg.WSURL, cfg.APIKey).Run(ctx)
+		background.Go(func() { dailyWorker.Run(ctx) })
+		background.Go(func() { newsWorker.Run(ctx) })
+		background.Go(func() { stream.NewFeed(streamSvc, cfg.WSURL, cfg.APIKey).Run(ctx) })
 	} else {
 		slog.Warn(envAPIKey + " is not set: no live stream, backtests will fail")
 	}
@@ -120,7 +126,7 @@ func loadRules(rules *rule.Service, streamSvc *stream.Service) error {
 func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	r.Use(httpx.Recovery(), httpx.Logger())
+	r.Use(httpx.Recovery(), httpx.Logger(), httpx.ValidUserID())
 	r.NoRoute(httpx.NotFound)
 	r.GET("/healthz", func(c *gin.Context) {
 		symbols, n := streamSvc.Stats()

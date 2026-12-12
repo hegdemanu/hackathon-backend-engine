@@ -163,7 +163,7 @@ func (f *Feed) session(ctx context.Context) error {
 			lastMsg = time.Now()
 			switch m.Event {
 			case eventPrice:
-				f.svc.Submit(liveTick(m, time.Now().UTC()))
+				f.svc.Submit(ctx, liveTick(m, time.Now().UTC()))
 			case eventSubscribe:
 				slog.Info("websocket subscribe", "status", m.Status, "success", string(m.Success), "fails", string(m.Fails))
 			case eventHeartbeat:
@@ -205,23 +205,4 @@ func (f *Feed) send(ctx context.Context, conn *websocket.Conn, action string, sy
 		}
 	}
 	return nil
-}
-
-// RunFlusher saves symbol market state every interval until ctx ends.
-func (s *Service) RunFlusher(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			if err := s.Flush(); err != nil {
-				slog.Error("flush", "err", err)
-			}
-			return
-		case <-t.C:
-			if err := s.Flush(); err != nil {
-				slog.Error("flush", "err", err)
-			}
-		}
-	}
 }

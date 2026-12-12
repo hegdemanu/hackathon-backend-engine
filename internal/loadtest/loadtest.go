@@ -69,6 +69,9 @@ var templates = []string{
 	`{"symbols":["%s"],"condition":{"any":[{"left":{"price":{}},"op":"crosses_below","right":{"value":%g}},{"left":{"indicator":{"name":"rsi","interval":"5min","time_period":14}},"op":"lt","right":{"value":30}}]}}`,
 }
 
+// flushEvery is how often the run saves market state, as the server does.
+const flushEvery = time.Second
+
 // Run executes one load test.
 func Run(ctx context.Context, cfg Config) (*Report, error) {
 	dir, err := os.MkdirTemp("", "alertengine-load")
@@ -92,30 +95,40 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		return nil, err
 	}
 
+	// One observer for the whole run, set before Start: ticks of the
+	// warm-up count down warm, measured ticks record their latency.
+	var warm, done sync.WaitGroup
+	var measuring atomic.Bool
+	lat := make([]time.Duration, cfg.Ticks)
+	var seen atomic.Int64
+	svc.Observe(func(d time.Duration) {
+		if !measuring.Load() {
+			warm.Done()
+			return
+		}
+		lat[seen.Add(1)-1] = d
+		done.Done()
+	})
+
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	svc.StartWorkers(ctx, cfg.Shards)
+	defer func() {
+		cancel()
+		svc.Wait()
+	}()
+	svc.Start(ctx, cfg.Shards, flushEvery)
 	m := newMarket(syms)
 
 	// Warm-up: one tick per symbol, so every rule has been evaluated once and
 	// rules that are already true have fired their one alert.
-	var warm sync.WaitGroup
 	warm.Add(len(syms))
-	svc.Observe(func(time.Duration) { warm.Done() })
 	for i := range syms {
-		svc.Submit(m.next(i, nil, 0))
+		svc.Submit(ctx, m.next(i, nil, 0))
 	}
 	warm.Wait()
 	rep.WarmupAlerts = countAlerts(db)
 
-	lat := make([]time.Duration, cfg.Ticks)
-	var seen atomic.Int64
-	var done sync.WaitGroup
 	done.Add(cfg.Ticks)
-	svc.Observe(func(d time.Duration) {
-		lat[seen.Add(1)-1] = d
-		done.Done()
-	})
+	measuring.Store(true)
 
 	var offered atomic.Int64
 	var producers sync.WaitGroup
@@ -133,7 +146,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 				if cfg.Rate > 0 {
 					time.Sleep(time.Until(start.Add(time.Duration(float64(n) / cfg.Rate * float64(time.Second)))))
 				}
-				svc.Submit(m.next(rng.IntN(len(syms)), rng, cfg.Volatility))
+				svc.Submit(ctx, m.next(rng.IntN(len(syms)), rng, cfg.Volatility))
 			}
 		}(uint64(p + 1))
 	}

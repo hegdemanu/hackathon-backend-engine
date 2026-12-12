@@ -4,7 +4,9 @@ package httpx
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/internal/apperr"
@@ -55,3 +57,21 @@ const (
 	ParamUserID = "user_id"
 	ParamRuleID = "rule_id"
 )
+
+// maxUserIDLen bounds the user id in a path. Ids are storage key prefixes.
+const maxUserIDLen = 128
+
+// ValidUserID rejects a user id that is empty, too long or holds a control
+// character. Stores end the user id in a key with a NUL byte, so an id that
+// contained one could read another user's keys.
+func ValidUserID() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := c.Params.Get(ParamUserID)
+		if !ok {
+			return
+		}
+		if id == "" || len(id) > maxUserIDLen || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "user_id must be 1 to 128 printable characters"})
+		}
+	}
+}

@@ -157,7 +157,13 @@ func TestLiveIndicatorWarmsUpFromHistory(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.Start(ctx, 1, time.Hour)
+	t.Cleanup(func() { cancel(); svc.Wait() })
 	svc.Ingest(Tick{Symbol: "EUR/USD", Price: 20, Time: now})
+	if err := svc.Sync(); err != nil {
+		t.Fatal(err)
+	}
 	if got := alertsOf(t, db); len(got) != 1 || got[0].Values[smaKey] != 13 {
 		t.Fatalf("alerts = %+v, want one with sma 13", got)
 	}
