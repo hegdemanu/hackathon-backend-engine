@@ -18,10 +18,15 @@ const SeenBucket = "news_seen"
 const baselineItemID = ""
 
 // Repository stores which items each rule has seen.
-type Repository struct{ db *bolt.DB }
+type Repository struct {
+	db     *bolt.DB
+	alerts *alert.Repository
+}
 
-// NewRepository returns a news repository on db.
-func NewRepository(db *bolt.DB) *Repository { return &Repository{db: db} }
+// NewRepository returns a news repository on db that saves alerts to alerts.
+func NewRepository(db *bolt.DB, alerts *alert.Repository) *Repository {
+	return &Repository{db: db, alerts: alerts}
+}
 
 func seenKey(ruleID, sym, itemID string) []byte {
 	return []byte(ruleID + "\x00" + sym + "\x00" + itemID)
@@ -70,7 +75,7 @@ func (r *Repository) fire(a *alert.Alert, itemID string) (bool, error) {
 		if b.Get(k) != nil {
 			return nil
 		}
-		if err := alert.Insert(tx, a); err != nil {
+		if err := r.alerts.Insert(tx, a); err != nil {
 			return err
 		}
 		saved = true

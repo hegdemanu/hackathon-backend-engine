@@ -71,15 +71,19 @@ func serve(*cobra.Command, []string) error {
 		return err
 	}
 	td := twelvedata.NewClient(cfg.RESTURL, cfg.APIKey, limiter, clock.System{})
+	alerts, err := alert.NewRepository(db)
+	if err != nil {
+		return err
+	}
 	symbols := symbol.NewCatalog()
 	rules := rule.NewService(rule.NewRepository(db))
 	rules.UseResolver(symbols)
-	streamSvc := stream.NewService(db)
+	streamSvc := stream.NewService(db, alerts)
 	rules.Subscribe(streamSvc)
 	loader := daily.NewLoader(td)
-	dailyWorker := daily.NewWorker(loader, daily.NewRepository(db), cfg.DailyEvery, cfg.DailyConcurrency)
+	dailyWorker := daily.NewWorker(loader, daily.NewRepository(db, alerts), cfg.DailyEvery, cfg.DailyConcurrency)
 	rules.Subscribe(dailyWorker)
-	newsWorker := news.NewWorker(td, news.NewRepository(db), cfg.NewsEvery, cfg.DailyConcurrency)
+	newsWorker := news.NewWorker(td, news.NewRepository(db, alerts), cfg.NewsEvery, cfg.DailyConcurrency)
 	rules.Subscribe(newsWorker)
 	if cfg.APIKey != "" {
 		streamSvc.UseHistory(ctx, td)
@@ -115,7 +119,7 @@ func serve(*cobra.Command, []string) error {
 	probes := health.NewController(store.Pinger{DB: db}, streamSvc, feed)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router(probes, rules, streamSvc, alert.NewRepository(db), daily.NewService(loader), symbols),
+		Handler:           router(probes, rules, streamSvc, alerts, daily.NewService(loader), symbols),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 	}
 	admin := &http.Server{

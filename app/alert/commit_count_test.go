@@ -17,11 +17,15 @@ func TestInsertCountsOnlyCommittedAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
+	repo, err := NewRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	before := testutil.ToFloat64(obs.AlertsFired)
 
 	errRollback := errors.New("rollback")
 	err = db.Update(func(tx *bolt.Tx) error {
-		if err := Insert(tx, &Alert{UserID: "u", RuleID: "r"}); err != nil {
+		if err := repo.Insert(tx, &Alert{UserID: "u", RuleID: "r"}); err != nil {
 			return err
 		}
 		return errRollback
@@ -32,8 +36,11 @@ func TestInsertCountsOnlyCommittedAlerts(t *testing.T) {
 	if got := testutil.ToFloat64(obs.AlertsFired) - before; got != 0 {
 		t.Fatalf("rolled-back alert counted: %v", got)
 	}
+	if n := repo.Count(); n != 0 {
+		t.Fatalf("rolled-back alert indexed: %d alerts", n)
+	}
 
-	err = db.Update(func(tx *bolt.Tx) error { return Insert(tx, &Alert{UserID: "u", RuleID: "r"}) })
+	err = db.Update(func(tx *bolt.Tx) error { return repo.Insert(tx, &Alert{UserID: "u", RuleID: "r"}) })
 	if err != nil {
 		t.Fatal(err)
 	}
