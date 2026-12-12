@@ -5,11 +5,11 @@
 
 import { listAlerts } from "./api.js";
 import {
-  ALERT_FEED_LIMIT, ALERT_HISTORY_MS, ALERT_POLL_HIDDEN_MS, ALERT_POLL_MAX_MS, ALERT_POLL_MS,
+  ALERT_FEED_LIMIT, ALERT_HISTORY_MS, ALERT_POLL_HIDDEN_MS, ALERT_POLL_MAX_MS, ALERT_POLL_MS, OPERAND,
 } from "./config.js";
 import { describeValueKey, isConstantKey } from "./condition.js";
 import { clear, h } from "./dom.js";
-import { formatAgo, formatDateTime, formatLatency, formatNumber } from "./format.js";
+import { formatAgo, formatDateTime, formatNumber, formatTime } from "./format.js";
 
 const FRESH_CLASS = "fresh";
 const SKELETON_ROWS = 2;
@@ -32,6 +32,7 @@ export class AlertFeed {
     this.user = user;
     this.generation += 1;
     this.seen = new Set();
+    this.prices = new Map(); // symbol -> price at its latest alert
     this.alerts = [];
     this.since = new Date(Date.now() - ALERT_HISTORY_MS).toISOString();
     this.errors = 0;
@@ -77,11 +78,16 @@ export class AlertFeed {
     for (const a of alerts) {
       this.seen.add(a.alert_id);
       if (a.detected_at > this.since) this.since = a.detected_at;
+      if (OPERAND.price in (a.values ?? {})) this.prices.set(a.symbol, a.values[OPERAND.price]);
     }
     this.alerts = [...[...alerts].reverse(), ...this.alerts].slice(0, ALERT_FEED_LIMIT);
     this.render(announce ? alerts.length : 0);
     this.onAlerts(alerts);
     if (announce) this.notify(alerts);
+  }
+
+  latestPrice(symbol) {
+    return this.prices.get(symbol);
   }
 
   render(freshCount = 0) {
@@ -117,7 +123,7 @@ function alertItem(alert, fresh, latest) {
       h("time", { datetime: alert.triggered_at, title: formatDateTime(alert.triggered_at) }, formatAgo(alert.triggered_at))),
     h("p", { class: "alert-values" }, valueParts(alert.values).map(([label, value], i) =>
       [i > 0 && ", ", `${label} `, h("span", { class: "fig" }, value)])),
-    h("p", { class: "quiet" }, `Detected ${formatLatency(alert.triggered_at, alert.detected_at)} after the tick, ${formatDateTime(alert.triggered_at)}`),
+    h("p", { class: "quiet" }, `Tick ${formatTime(alert.triggered_at)}, detected ${formatTime(alert.detected_at)}`),
     latest && h("span", { class: "stamp", "aria-hidden": "true" }, STAMP_TEXT));
 }
 

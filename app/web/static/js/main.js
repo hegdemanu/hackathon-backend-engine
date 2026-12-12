@@ -24,6 +24,7 @@ const rules = new RulesView(document.querySelector("#rules"), { getUser });
 const feed = new AlertFeed(document.querySelector("#alerts"), { onAlerts: (alerts) => rules.noteAlerts(alerts) });
 const form = new RuleForm(document.querySelector("#new-rule"), {
   getUser,
+  getLatestPrice: (symbol) => feed.latestPrice(symbol),
   onCreated: (rule) => {
     rules.add(rule);
     form.flashSaved(rule);

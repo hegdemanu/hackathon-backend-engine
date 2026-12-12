@@ -6,13 +6,15 @@ import { FIRING_POLICY, MIXED_RULE_WARNING, RULE_MODE } from "./config.js";
 import { canBacktest, describeCondition, ruleMode } from "./condition.js";
 import { ConditionBuilder } from "./builder.js";
 import { h } from "./dom.js";
+import { DEMOS } from "./demo.js";
 import { TEMPLATES } from "./templates.js";
 
 const SYMBOL_SEPARATOR = /[\s,]+/;
 
 export class RuleForm {
-  constructor(root, { getUser, onCreated }) {
+  constructor(root, { getUser, getLatestPrice, onCreated }) {
     this.getUser = getUser;
+    this.getLatestPrice = getLatestPrice;
     this.onCreated = onCreated;
     this.form = root.querySelector("form");
     this.name = root.querySelector("#rule-name");
@@ -28,6 +30,8 @@ export class RuleForm {
     this.builder = new ConditionBuilder(root.querySelector("#rule-builder"), () => this.preview());
     root.querySelector("#templates").append(...TEMPLATES.map((t) =>
       h("button", { type: "button", class: "btn btn--card btn--small", onclick: () => this.load(t.build()) }, t.label)));
+    root.querySelector("#demos").append(...DEMOS.map((d) =>
+      h("button", { type: "button", class: "btn btn--card btn--small", title: d.hint, onclick: () => this.runDemo(d) }, d.label)));
     this.name.addEventListener("input", () => this.preview());
     this.symbols.addEventListener("input", () => this.preview());
     this.form.addEventListener("submit", (e) => { e.preventDefault(); this.save(); });
@@ -38,6 +42,17 @@ export class RuleForm {
     this.name.value = name;
     this.symbols.value = symbols.join(", ");
     this.builder.reset(condition);
+  }
+
+  // runDemo fills the form with a demo rule and creates it in one click.
+  runDemo(demo) {
+    try {
+      this.load(demo.build({ latestPrice: this.getLatestPrice }));
+    } catch (err) {
+      this.showError(err.message);
+      return;
+    }
+    this.save();
   }
 
   rule() {
@@ -60,7 +75,7 @@ export class RuleForm {
   }
 
   flashSaved(rule) {
-    this.saved.textContent = `Saved "${rule.name || rule.symbols.join(", ")}". It is active now.`;
+    this.saved.textContent = `Saved “${rule.name || rule.symbols.join(", ")}”. It is active now.`;
     this.saved.hidden = false;
   }
 

@@ -4,6 +4,7 @@
 import { backtest, deleteRule } from "./api.js";
 import { BACKTEST_DAYS } from "./config.js";
 import { canBacktest, describeCondition, ruleMode } from "./condition.js";
+import { crossLevel, usesEvalSymbols } from "./demo.js";
 import { clear, h } from "./dom.js";
 import { formatAgo, formatDate, formatDateTime } from "./format.js";
 
@@ -32,12 +33,15 @@ export class RulesView {
     this.render();
   }
 
-  // add shows a new rule and, when daily candles can replay it, runs its
-  // backtest right away so the trader sees how often it would fire.
+  // add shows a new rule. A demo rule on EVAL: symbols gets its test ticks
+  // right away; otherwise, when daily candles can replay it, its backtest runs
+  // so the trader sees how often it would fire.
   add(rule) {
     this.rules.unshift(rule);
     this.render();
-    if (canBacktest(rule.condition)) this.preview(rule, this.previews.get(rule.rule_id));
+    const panel = this.previews.get(rule.rule_id);
+    if (usesEvalSymbols(rule)) this.sendTicks(rule, panel);
+    else if (canBacktest(rule.condition)) this.preview(rule, panel);
   }
 
   noteAlerts(alerts) {
@@ -76,6 +80,7 @@ export class RulesView {
         canBacktest(rule.condition)
           ? h("button", { type: "button", class: "link", onclick: () => this.preview(rule, preview) }, `Preview last ${BACKTEST_DAYS} days`)
           : h("span", { class: "quiet" }, "Intraday indicators have no daily backtest"),
+        usesEvalSymbols(rule) && h("button", { type: "button", class: "link", onclick: () => this.sendTicks(rule, preview) }, "Send test ticks"),
         this.deleteButton(rule)),
       preview);
   }
@@ -85,6 +90,16 @@ export class RulesView {
     try {
       const alerts = await backtest(this.getUser(), rule.rule_id);
       el.replaceChildren(backtestSummary(alerts));
+    } catch (err) {
+      el.replaceChildren(h("span", { class: "error" }, err.message));
+    }
+  }
+
+  // sendTicks pushes the rule's EVAL: symbols across the demo level.
+  async sendTicks(rule, el) {
+    try {
+      const { accepted } = await crossLevel(rule);
+      el.replaceChildren(h("span", { class: "quiet" }, `Sent ${accepted} ticks. The alert appears under Fired within seconds.`));
     } catch (err) {
       el.replaceChildren(h("span", { class: "error" }, err.message));
     }

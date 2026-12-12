@@ -153,6 +153,8 @@ input::placeholder { color: var(--color-muted); }
 .feed-bar { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-sm); min-height: var(--control-height-small); }
 .alert { position: relative; padding-inline: var(--space-xs) var(--space-2xl); margin-inline: calc(-1 * var(--space-xs)); transition: background-color var(--feed-fresh-ms) var(--ease-out); }
 .alert.fresh { background-color: var(--color-paper-3); }
+.alert .entry-head { flex-wrap: wrap; }
+.alert .entry-head strong { order: 3; flex-basis: 100%; }
 .alert time { color: var(--color-muted); font-size: var(--text-sm); }
 .alert-values { margin: var(--space-2xs) 0; }
 .alert-values .fig { font-size: var(--text-sm); }

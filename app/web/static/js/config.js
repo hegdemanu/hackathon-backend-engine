@@ -21,7 +21,21 @@ export const api = Object.freeze({
     `/users/${encodeURIComponent(user)}/alerts?since=${encodeURIComponent(since)}`,
   backtest: (user, rule) =>
     `/users/${encodeURIComponent(user)}/rules/${encodeURIComponent(rule)}/backtest?days=${BACKTEST_DAYS}`,
+  evalTicks: "/eval/ticks",
   openapi: "/openapi.json",
+});
+
+// Demo alerts that fire within seconds, for showing the engine live.
+// EVAL: symbols get ticks only from POST /eval/ticks, through the same path
+// as the WebSocket, so the UI can push a price across a level on demand.
+export const DEMO = Object.freeze({
+  evalSymbol: "EVAL:DEMO",
+  evalLevel: 100,
+  evalStep: 0.5, // ticks land this far below, then above, the level
+  tickGapMs: 100,
+  liveSymbol: "BTC/USD",
+  moveFraction: 0.0001, // fires when the price moves this fraction either way from the last known price
+  priceDecimals: 2,
 });
 
 // Groups of conditions.
