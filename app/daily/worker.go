@@ -8,6 +8,7 @@ import (
 
 	"github.com/hegdemanu/hackathon-backend/app/alert"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 )
 
 const (
@@ -85,8 +86,10 @@ type job struct {
 	symbol string
 }
 
-// Run checks rules until ctx ends.
+// Run checks rules until ctx ends. Its calls are background work: they
+// leave each minute's reserved credits to backtests.
 func (w *Worker) Run(ctx context.Context) {
+	ctx = twelvedata.WithPriority(ctx, twelvedata.Background)
 	ticker := time.NewTicker(w.every)
 	defer ticker.Stop()
 	w.checkAll(ctx)

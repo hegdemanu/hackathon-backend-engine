@@ -8,9 +8,9 @@ import (
 	"os"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/hegdemanu/hackathon-backend/app/indicator"
+	"github.com/hegdemanu/hackathon-backend/internal/clock"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 )
 
@@ -27,7 +27,11 @@ func TestIndicatorsMatchAPI(t *testing.T) {
 	if key == "" {
 		t.Skip("TWELVEDATA_API_KEY is not set")
 	}
-	client := twelvedata.NewClient("https://api.twelvedata.com", key, twelvedata.NewLimiter(apiCredits), time.Minute)
+	limiter, err := twelvedata.NewLimiter(apiCredits, 0, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := twelvedata.NewClient("https://api.twelvedata.com", key, limiter, clock.System{})
 	ctx := context.Background()
 	cases := []struct {
 		name   indicator.Name

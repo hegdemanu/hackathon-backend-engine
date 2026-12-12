@@ -14,6 +14,7 @@ go run . serve                  # :8080, database in ./alertengine.db
 | `PORT` | `8080` | HTTP port |
 | `DB_PATH` | `alertengine.db` | bbolt database file |
 | `CREDITS_PER_MINUTE` | `610` | Twelve Data budget for the whole engine |
+| `INTERACTIVE_CREDITS` | `110` | credits a minute background work leaves for backtests and warm-up |
 | `TICK_SHARDS` | `64` | tick worker goroutines |
 
 `GET /openapi.json` describes every endpoint and the full rule schema. Docker: `docker build -t alertengine . && docker run -p 8080:8080 -v $PWD/data:/data -e TWELVEDATA_API_KEY=... alertengine`. `fly.toml` deploys it with a persistent volume.
@@ -35,7 +36,7 @@ python3 evals/run_evals.py --url http://localhost:8080
 | 4 Stream indicators | done: candles from ticks, incremental sma/ema/rsi/macd/bbands/roc, warm-up from `/time_series` (500 candles); an integration test (`go test -tags integration ./app/indicator/`) matches the API within 0.0002% on BTC/USD and EUR/USD, 1min/5min/1h |
 | 5 Scale | built: per-symbol index and locks, sharded workers, bounded memory, load test below |
 | 6 Fundamentals | done: `field` on any endpoint, compared with values or other fields |
-| 7 Daily at scale | built: a worker checks each daily rule once per new closed candle (hourly pass, new rules at once); one cached call per symbol and operand serves every rule; all calls share the credit limiter |
+| 7 Daily at scale | done: a worker checks each daily rule once per new closed candle (hourly pass, new rules at once). Each (symbol, operand) is fetched once for every user and refetched only after a candle close. Background work leaves a reserve for backtests, and a 429 waits for the next minute. A fake-API load test checks the budget (see credits below) |
 | 8 Earnings and news | built: earnings through `field` (`earnings.earnings.0.surprise_prc`); news rules `{"event": {"type": "news", "match": "..."}}` fire once per press release that reaches the API after the rule was created |
 | 9 UI | built: trader UI at `/`, served from the same binary (`app/web`) |
 
@@ -57,7 +58,25 @@ A news rule fires on items, not on a condition. Each (rule, symbol, release id) 
 
 ## How credits are spent
 
-All REST calls go through one limiter of `CREDITS_PER_MINUTE` per wall-clock minute. On a 429 the limiter marks the minute as spent and every caller waits for the next minute. Responses are cached for ten minutes and concurrent identical requests share one call, so many rules on the same symbol cost one credit. A backtest or a daily check costs, per symbol, one `time_series` call, one call per distinct indicator and one per fundamentals endpoint, shared by every rule on that symbol. Daily rules are rechecked hourly; news is polled every five minutes, one call per symbol with news rules (a new rule's symbols are polled at once; a symbol with more than ten releases since the last poll reads up to three pages). Stream warm-up costs one call per (symbol, interval). The stream itself is WebSocket and costs no REST credits.
+Every REST call costs one credit and goes through one limiter in `internal/twelvedata`:
+
+- **One budget per wall-clock minute**, as Twelve Data counts it: at most `CREDITS_PER_MINUTE` calls.
+- **Priorities.** Daily rule passes and news polls are background work and stop at 500 a minute, leaving `INTERACTIVE_CREDITS` (110) for backtests and stream warm-up. A pass over thousands of symbols never makes a trader's backtest wait.
+- **429.** If the API still answers 429, the minute is marked as spent and every caller waits for the next minute before retrying.
+- **Shared across users.** Responses are cached by endpoint and parameters, and identical concurrent calls share one request. A symbol's candles, each distinct indicator and each fundamentals endpoint are fetched once, whether one rule needs them or every user's rules do. Live checks ask for the same 33 candles as a default backtest, so the two share one call too.
+- **Fetched when stale, not on every check.** Daily candles and indicators stay cached until the next daily close (midnight UTC for crypto and forex, 16:00 New York for US stocks, plus 15 minutes for the API to publish the candle), and never longer than 6 hours. Fundamentals stay cached for 20 hours, so they are always less than a day old. Daily rules are rechecked hourly, so an hourly pass between closes costs nothing.
+- **No batching.** A comma-separated batch call costs one credit per symbol, so it saves no credits.
+
+Cost, then, depends on instruments, not on users or rules: one credit per symbol plus one per distinct (symbol, indicator) or (symbol, fundamentals endpoint), about twice a day. With 5,000 instruments and two operands each, that is 15,000 credits per close: 30 minutes at 500 a minute, inside the 6-hour window. News is polled every five minutes, one call per symbol with news rules (a new rule's symbols are polled at once; a symbol with more than ten releases since the last poll reads up to three pages). Stream warm-up costs one call per (symbol, interval). The stream itself is WebSocket and costs no REST credits.
+
+`go test -race ./app/daily/ -run TestDailyLoad` proves the budget. It runs the real daily worker for 300 users with 3,000 rules on 2,000 symbols against a fake Twelve Data that refuses calls over 610 a minute, using a fake clock. It checks that:
+
+- no minute goes over budget and no call is refused;
+- every (symbol, operand) is fetched once;
+- the first pass is spread over the minutes that 500 a minute requires;
+- a pass before the next close costs nothing;
+- after the midnight close only daily data is refetched;
+- every rule fires exactly once.
 
 ## Scale
 

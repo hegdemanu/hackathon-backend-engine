@@ -3,16 +3,15 @@ package twelvedata
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
-)
 
-const testCredits = 100
+	"github.com/hegdemanu/hackathon-backend/internal/clock"
+)
 
 func TestNewsDecodesPageAndSkipsBadDatetimes(t *testing.T) {
 	var gotQuery map[string]string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/"+endpointPressReleases {
 			http.NotFound(w, r)
 			return
@@ -25,10 +24,8 @@ func TestNewsDecodesPageAndSkipsBadDatetimes(t *testing.T) {
 			{"id":"c","datetime":"2026-12-01 08:30:00","title":"Plain layout"},
 			{"id":"d","datetime":"yesterday","title":"Unreadable"}
 		],"status":"ok"}`))
-	}))
-	defer srv.Close()
-
-	c := NewClient(srv.URL, "test-key", NewLimiter(testCredits), time.Minute)
+	})
+	c := newTestClient(t, api, clock.System{})
 	items, err := c.News(context.Background(), "AAPL", 10, 2)
 	if err != nil {
 		t.Fatal(err)

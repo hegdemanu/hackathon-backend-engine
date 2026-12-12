@@ -113,9 +113,11 @@ func (w *Worker) RuleDeleted(r *rule.Rule) {
 }
 
 // Run polls every symbol on schedule, and new rules' symbols right away,
-// until ctx ends. Polls never overlap, so a symbol is polled by one
+// until ctx ends, as background work that leaves each minute's reserved
+// credits to backtests. Polls never overlap, so a symbol is polled by one
 // goroutine at a time.
 func (w *Worker) Run(ctx context.Context) {
+	ctx = twelvedata.WithPriority(ctx, twelvedata.Background)
 	ticker := time.NewTicker(w.every)
 	defer ticker.Stop()
 	w.pollAll(ctx)

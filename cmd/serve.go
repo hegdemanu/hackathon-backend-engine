@@ -17,6 +17,7 @@ import (
 	"github.com/hegdemanu/hackathon-backend/app/rule"
 	"github.com/hegdemanu/hackathon-backend/app/stream"
 	"github.com/hegdemanu/hackathon-backend/app/web"
+	"github.com/hegdemanu/hackathon-backend/internal/clock"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/hegdemanu/hackathon-backend/internal/store"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
@@ -31,7 +32,8 @@ func init() {
   PORT                  HTTP port (default 8080)
   DB_PATH               database file (default alertengine.db)
   TWELVEDATA_API_KEY    Twelve Data key (required for live data)
-  CREDITS_PER_MINUTE    Twelve Data credit budget (default 610)`,
+  CREDITS_PER_MINUTE    Twelve Data credit budget (default 610)
+  INTERACTIVE_CREDITS   credits a minute kept for backtests and warm-up (default 110)`,
 		RunE: serve,
 	})
 }
@@ -50,7 +52,11 @@ func serve(*cobra.Command, []string) error {
 	}
 	defer func() { _ = db.Close() }()
 
-	td := twelvedata.NewClient(cfg.RESTURL, cfg.APIKey, twelvedata.NewLimiter(cfg.CreditsPerMinute), cfg.CacheTTL)
+	limiter, err := twelvedata.NewLimiter(cfg.CreditsPerMinute, cfg.InteractiveCredit, clock.System{})
+	if err != nil {
+		return err
+	}
+	td := twelvedata.NewClient(cfg.RESTURL, cfg.APIKey, limiter, clock.System{})
 	rules := rule.NewService(rule.NewRepository(db))
 	streamSvc := stream.NewService(db)
 	rules.Subscribe(streamSvc)

@@ -23,6 +23,12 @@ const (
 	// today's candle is still open.
 	extraCandles = 3
 	dateLayout   = "2006-01-02"
+	// DefaultBacktestDays is the window of a backtest that names none.
+	DefaultBacktestDays = 30
+	// sharedHistory is the fewest candles any load asks for. Live checks
+	// need only a few, but asking for a default backtest's worth means the
+	// worker and backtests hit the same cache entries: one credit serves both.
+	sharedHistory = DefaultBacktestDays + extraCandles
 )
 
 // Source is the daily market data the package needs.
@@ -50,7 +56,7 @@ func NewLoader(src Source) *Loader { return &Loader{src: src, now: time.Now} }
 // Days returns up to window closed daily candles plus extraCandles of
 // context before them, oldest first.
 func (l *Loader) Days(ctx context.Context, r *rule.Rule, sym string, window int) ([]Day, error) {
-	size := window + extraCandles
+	size := max(window+extraCandles, sharedHistory)
 	series, err := l.src.TimeSeries(ctx, sym, rule.Interval1Day, size)
 	if err != nil {
 		return nil, upstream(sym, err)
@@ -96,7 +102,7 @@ func (l *Loader) fill(ctx context.Context, r *rule.Rule, sym string, days []Day,
 				return
 			}
 			// A field is the current value: the same on every day.
-			if v, ok := Lookup(doc, o.Path); ok {
+			if v, ok := fieldValue(doc, o); ok {
 				for _, d := range days {
 					d.Snapshot[o.Key()] = v
 				}
@@ -131,6 +137,17 @@ func (l *Loader) closed(series *twelvedata.Series) []twelvedata.Candle {
 		return c[:len(c)-1]
 	}
 	return c
+}
+
+// fieldValue finds a field in its endpoint's response. The path is read from
+// the response root (earnings.earnings.0.surprise_prc), or else under the key
+// named like the endpoint, which is how /statistics wraps its document:
+// statistics.valuations_metrics.trailing_pe.
+func fieldValue(doc any, f rule.Field) (float64, bool) {
+	if v, ok := Lookup(doc, f.Path); ok {
+		return v, true
+	}
+	return Lookup(doc, append([]string{f.Endpoint}, f.Path...))
 }
 
 // Lookup walks a decoded JSON document along path; numeric segments index

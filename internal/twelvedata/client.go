@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hegdemanu/hackathon-backend/internal/clock"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -41,6 +42,9 @@ const (
 	maxResponseSize = 32 << 20
 	// maxAttempts bounds retries after 429; each waits for the next minute.
 	maxAttempts = 3
+	// pruneEvery is how many cache writes pass between sweeps of expired
+	// entries, which keeps the cache bounded by the live working set.
+	pruneEvery = 1024
 )
 
 // Client calls the Twelve Data REST API.
@@ -49,11 +53,12 @@ type Client struct {
 	apiKey  string
 	http    *http.Client
 	limiter *Limiter
-	ttl     time.Duration
+	clock   clock.Clock
 
-	mu    sync.Mutex
-	cache map[string]cached
-	group singleflight.Group
+	mu     sync.Mutex
+	cache  map[string]cached
+	writes int
+	group  singleflight.Group
 }
 
 type cached struct {
@@ -61,13 +66,13 @@ type cached struct {
 	expires time.Time
 }
 
-// NewClient returns a client; responses are cached for ttl, so many rules on
-// the same symbol cost one credit.
-func NewClient(base, apiKey string, limiter *Limiter, ttl time.Duration) *Client {
+// NewClient returns a client. Responses are cached until they go stale (see
+// expiry), so every rule on a symbol, across all users, shares one call.
+func NewClient(base, apiKey string, limiter *Limiter, clk clock.Clock) *Client {
 	return &Client{
 		base: strings.TrimRight(base, "/"), apiKey: apiKey,
 		http:    &http.Client{Timeout: requestTimeout},
-		limiter: limiter, ttl: ttl, cache: map[string]cached{},
+		limiter: limiter, clock: clk, cache: map[string]cached{},
 	}
 }
 
@@ -79,29 +84,56 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("twelve data %d: %s", e.Code, e.Message) }
 
-// Get calls endpoint with params and returns the JSON body.
+// Get calls endpoint with params and returns the JSON body. Concurrent
+// identical calls of the same priority share one request; an interactive
+// call never queues behind a background one.
 func (c *Client) Get(ctx context.Context, endpoint string, params map[string]string) ([]byte, error) {
 	k := cacheKey(endpoint, params)
-	c.mu.Lock()
-	if e, ok := c.cache[k]; ok && time.Now().Before(e.expires) {
-		c.mu.Unlock()
-		return e.body, nil
+	if body, ok := c.cached(k); ok {
+		return body, nil
 	}
-	c.mu.Unlock()
-	v, err, _ := c.group.Do(k, func() (any, error) {
+	flight := strconv.Itoa(int(priorityOf(ctx))) + "|" + k
+	v, err, _ := c.group.Do(flight, func() (any, error) {
+		if body, ok := c.cached(k); ok {
+			return body, nil // filled by the other priority's flight
+		}
 		body, err := c.fetch(ctx, endpoint, params)
 		if err != nil {
 			return nil, err
 		}
-		c.mu.Lock()
-		c.cache[k] = cached{body: body, expires: time.Now().Add(c.ttl)}
-		c.mu.Unlock()
+		c.store(k, body, params)
 		return body, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return v.([]byte), nil
+}
+
+func (c *Client) cached(k string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.cache[k]
+	if !ok || !c.clock.Now().Before(e.expires) {
+		return nil, false
+	}
+	return e.body, true
+}
+
+func (c *Client) store(k string, body []byte, params map[string]string) {
+	now := c.clock.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cache[k] = cached{body: body, expires: expiry(params, now)}
+	c.writes++
+	if c.writes%pruneEvery != 0 {
+		return
+	}
+	for key, e := range c.cache {
+		if !now.Before(e.expires) {
+			delete(c.cache, key)
+		}
+	}
 }
 
 func (c *Client) fetch(ctx context.Context, endpoint string, params map[string]string) ([]byte, error) {

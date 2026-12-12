@@ -12,7 +12,7 @@ import (
 
 const (
 	queryDays   = "days"
-	defaultDays = 30
+	defaultDays = DefaultBacktestDays
 )
 
 // Controller serves backtests.

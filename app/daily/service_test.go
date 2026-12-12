@@ -129,3 +129,37 @@ func readJSON(t *testing.T, path string, v any) {
 		t.Fatal(err)
 	}
 }
+
+func TestFieldValueReadsBothResponseShapes(t *testing.T) {
+	var statistics, earnings any
+	if err := json.Unmarshal([]byte(`{"meta":{},"statistics":{"valuations_metrics":{"trailing_pe":24.5}}}`), &statistics); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"meta":{},"earnings":[{"surprise_prc":3.2}]}`), &earnings); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		field string
+		doc   any
+		want  float64
+	}{
+		{"statistics.valuations_metrics.trailing_pe", statistics, 24.5},
+		{"statistics.statistics.valuations_metrics.trailing_pe", statistics, 24.5},
+		{"earnings.earnings.0.surprise_prc", earnings, 3.2},
+	}
+	for _, c := range cases {
+		cond, err := rule.ParseCondition(json.RawMessage(`{"left":{"field":"` + c.field + `"},"op":"gt","right":{"value":0}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var field rule.Field
+		cond.Operands(func(op rule.Operand) {
+			if f, ok := op.(rule.Field); ok {
+				field = f
+			}
+		})
+		if got, ok := fieldValue(c.doc, field); !ok || got != c.want {
+			t.Errorf("%s = %v, %v; want %v", c.field, got, ok, c.want)
+		}
+	}
+}

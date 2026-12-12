@@ -2,55 +2,78 @@ package twelvedata
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
+
+	"github.com/hegdemanu/hackathon-backend/internal/clock"
 )
 
 // Limiter spends at most perMinute credits per wall-clock minute, which is
-// how Twelve Data counts them. When the API answers 429 anyway, Exhaust
-// makes every caller wait for the next minute instead of retrying at once.
+// how Twelve Data counts them. Background calls stop at perMinute-reserved,
+// so the last reserved credits of every minute stay free for interactive
+// calls. When the API answers 429 anyway, Exhaust makes every caller wait for
+// the next minute instead of retrying at once.
 type Limiter struct {
-	mu        sync.Mutex
 	perMinute int
-	minute    time.Time
-	used      int
-	now       func() time.Time
+	reserved  int
+	clock     clock.Clock
+
+	mu     sync.Mutex
+	minute time.Time
+	used   int
 }
 
-// NewLimiter returns a limiter for perMinute credits.
-func NewLimiter(perMinute int) *Limiter {
-	return &Limiter{perMinute: perMinute, now: time.Now}
+// NewLimiter returns a limiter for perMinute credits, reserved of them for
+// interactive calls.
+func NewLimiter(perMinute, reserved int, clk clock.Clock) (*Limiter, error) {
+	if perMinute <= 0 || reserved < 0 || reserved >= perMinute {
+		return nil, fmt.Errorf("credit limiter: need 0 <= reserved (%d) < per minute (%d)", reserved, perMinute)
+	}
+	return &Limiter{perMinute: perMinute, reserved: reserved, clock: clk}, nil
 }
 
-// Acquire blocks until one credit is available or ctx ends.
+// Acquire blocks until one credit is available for ctx's priority or ctx ends.
 func (l *Limiter) Acquire(ctx context.Context) error {
+	limit := l.perMinute
+	if priorityOf(ctx) == Background {
+		limit -= l.reserved
+	}
 	for {
-		l.mu.Lock()
-		now := l.now()
-		m := now.Truncate(time.Minute)
-		if !m.Equal(l.minute) {
-			l.minute, l.used = m, 0
-		}
-		if l.used < l.perMinute {
-			l.used++
-			l.mu.Unlock()
+		wait, ok := l.take(limit)
+		if ok {
 			return nil
 		}
-		wait := m.Add(time.Minute).Sub(now)
-		l.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(wait):
+		case <-l.clock.After(wait):
 		}
 	}
+}
+
+// take spends a credit if fewer than limit are used this minute; otherwise
+// it returns how long until the next minute.
+func (l *Limiter) take(limit int) (time.Duration, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.clock.Now()
+	m := now.Truncate(time.Minute)
+	if !m.Equal(l.minute) {
+		l.minute, l.used = m, 0
+	}
+	if l.used < limit {
+		l.used++
+		return 0, true
+	}
+	return m.Add(time.Minute).Sub(now), false
 }
 
 // Exhaust marks the current minute as used up.
 func (l *Limiter) Exhaust() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.minute = l.now().Truncate(time.Minute)
+	l.minute = l.clock.Now().Truncate(time.Minute)
 	l.used = l.perMinute
 }
 
@@ -58,7 +81,7 @@ func (l *Limiter) Exhaust() {
 func (l *Limiter) Used() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.now().Truncate(time.Minute).Equal(l.minute) {
+	if !l.clock.Now().Truncate(time.Minute).Equal(l.minute) {
 		return 0
 	}
 	return l.used

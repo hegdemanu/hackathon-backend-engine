@@ -15,6 +15,7 @@ const (
 	envRESTURL       = "TWELVEDATA_URL"
 	envWSURL         = "TWELVEDATA_WS_URL"
 	envCreditsPerMin = "CREDITS_PER_MINUTE"
+	envInteractive   = "INTERACTIVE_CREDITS"
 	envTickShards    = "TICK_SHARDS"
 )
 
@@ -26,8 +27,8 @@ type config struct {
 	RESTURL           string
 	WSURL             string
 	CreditsPerMinute  int
+	InteractiveCredit int
 	TickShards        int
-	CacheTTL          time.Duration
 	DailyEvery        time.Duration
 	DailyConcurrency  int
 	NewsEvery         time.Duration
@@ -43,11 +44,11 @@ const (
 	defaultRESTURL          = "https://api.twelvedata.com"
 	defaultWSURL            = "wss://ws.twelvedata.com/v1/quotes/price"
 	defaultCreditsPerMinute = 610 // the whole engine's Twelve Data budget
-	defaultShards           = 64
-	// Daily data changes once a day; ten minutes keeps backtests cheap
-	// without serving a stale close for long after it changes.
-	defaultCacheTTL   = 10 * time.Minute
-	defaultFlushEvery = time.Second
+	// Credits per minute that background work (daily passes, news polls)
+	// leaves for backtests and stream warm-up: background gets 500 a minute.
+	defaultInteractiveCredits = 110
+	defaultShards             = 64
+	defaultFlushEvery         = time.Second
 	// Daily rules are rechecked hourly: a new candle is seen within an hour
 	// of the close, and thousands of symbols stay well inside the credits.
 	defaultDailyEvery       = time.Hour
@@ -66,7 +67,6 @@ func loadConfig() (config, error) {
 		APIKey:            env(envAPIKey, ""),
 		RESTURL:           env(envRESTURL, defaultRESTURL),
 		WSURL:             env(envWSURL, defaultWSURL),
-		CacheTTL:          defaultCacheTTL,
 		DailyEvery:        defaultDailyEvery,
 		DailyConcurrency:  defaultDailyConcurrency,
 		NewsEvery:         defaultNewsEvery,
@@ -76,6 +76,9 @@ func loadConfig() (config, error) {
 	}
 	var err error
 	if cfg.CreditsPerMinute, err = envInt(envCreditsPerMin, defaultCreditsPerMinute); err != nil {
+		return cfg, err
+	}
+	if cfg.InteractiveCredit, err = envInt(envInteractive, defaultInteractiveCredits); err != nil {
 		return cfg, err
 	}
 	if cfg.TickShards, err = envInt(envTickShards, defaultShards); err != nil {
