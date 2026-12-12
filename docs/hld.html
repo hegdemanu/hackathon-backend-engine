@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alert engine HLD</title>
+<meta name="claude:search" content="An interactive high-level design of a Go market alert engine. Click any box in the main architecture diagram to open a sub-diagram and a plain explanation of that part. Other tabs hold the low-level design (data model, routes, handling logic) and flowcharts with edge cases. A design decisions tab covers observability, the rate limiter, data structures and goroutines. Below it: the hackathon levels with points and status, every public eval case, copy-ready curl commands per endpoint, and the commands to run the eval suites. Dark plum system-design blueprint.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--bg2:#241629;--bg3:#2f1d35;--ink:#fff;--mute:#c9bcd3;--rose:#ff8fa3;--dusk:#8f7aa8;--line:#4a3553;--ok:#8fe3b0;--warn:#ffd28f;--no:#ff8f8f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font:14px/1.5 "JetBrains Mono",ui-monospace,monospace}
+html{scroll-padding-top:72px;scroll-behavior:smooth}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.05;margin:0}
+h1{font-weight:300;font-size:clamp(32px,5vw,52px);max-width:22ch}
+h2{font-weight:500;font-size:clamp(26px,3.4vw,36px);margin-bottom:10px}
+h3{font-weight:600;font-size:20px}
+p{margin:.4em 0 .8em;max-width:70ch}.mute{color:var(--mute)}
+a{color:var(--rose)}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:8px}
+nav a{flex:none;color:var(--mute);text-decoration:none;padding:8px 12px;border-radius:8px;font-size:15px}
+nav a:hover,nav a:focus-visible{color:var(--ink);background:var(--bg3)}
+header{padding:28px 0 18px}
+.tabs a{font-weight:500}.tabs a.on{color:var(--bg);background:var(--rose)}
+.sub{display:flex;flex-wrap:wrap;gap:4px;padding-top:14px}.sub a{color:var(--mute);text-decoration:none;padding:6px 10px;border-radius:8px;font-size:14.5px;border:1px solid var(--line)}.sub a:hover{color:var(--ink)}
+.view{display:none}.view.on{display:block}
+.lhead{padding:30px 0 6px}
+svg.d{width:100%;height:auto;display:block;background:var(--bg2);border-radius:14px}
+.ent rect.h{fill:#46284f}.ent rect.b{fill:var(--bg3);stroke:var(--dusk)}.ent .k{fill:var(--rose)!important;font-size:12px}.ent .f{font-size:12px;fill:var(--mute)!important}
+.rl{stroke:var(--dusk);stroke-width:1.4;fill:none}.card{font-size:11px;fill:var(--rose)!important;font-weight:600}
+pre.pc{background:var(--bg2);border-radius:12px;padding:14px 16px;font:13.5px/1.6 "JetBrains Mono",monospace;color:#f3e9f7;margin:8px 0 18px}
+pre.pc i{color:var(--dusk);font-style:normal}pre.pc b{color:var(--rose);font-weight:500}
+.fl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px}
+.fl figure{margin:0;background:var(--bg2);border-radius:14px;padding:14px}.fl figcaption{font-size:14.5px;color:var(--mute);margin-top:6px}
+.fl svg{width:100%;height:auto;display:block}
+.fn rect,.fn polygon{fill:var(--bg3);stroke:var(--dusk);stroke-width:1.2}.fn.s rect{fill:#46284f;stroke:var(--rose)}.fn.e rect{fill:transparent;stroke:var(--no);stroke-dasharray:4 3}.fn.ok rect{stroke:var(--ok)}
+.fn text{font-size:12px}.fa{stroke:var(--dusk);stroke-width:1.4;fill:none}.fy{font-size:10.5px;fill:var(--mute)!important}
+.figs{display:flex;flex-wrap:wrap;gap:12px 40px;margin-top:22px}
+.fig b{display:block;font:300 34px/1 "Inter Tight",sans-serif;color:var(--rose)}.fig span{font-size:14px;color:var(--mute)}
+section{padding:46px 0;border-top:1px solid var(--line)}
+#arch{border-top:0;padding-top:10px}
+.archgrid{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:980px){.archgrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){svg.main{min-width:760px}}
+svg.main{width:100%;height:auto;display:block;background:var(--bg2);border-radius:14px}
+svg text{font-family:Inter,sans-serif;fill:var(--ink)}
+.node rect{fill:var(--bg3);stroke:var(--dusk);stroke-width:1.2;transition:fill .15s,stroke .15s}
+.node{cursor:pointer;outline:none}.node:hover rect.b,.node:focus-visible rect.b{stroke:var(--rose);fill:#3d2645}
+.node.on rect.b{stroke:var(--rose);stroke-width:2.4;fill:#46284f}
+.node .t{font-size:13px;font-weight:600}.node .s{font-size:11px;fill:var(--mute)}
+.ext rect.b{fill:transparent;stroke-dasharray:4 3}
+.edge{fill:none;stroke:var(--dusk);stroke-width:1.4}.edge.hot{stroke:var(--rose);stroke-width:2.2}
+.el{font-size:10.5px;fill:var(--mute)!important}
+.frame{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:6 5}
+.panel{background:var(--bg2);border-radius:14px;padding:20px;position:sticky;top:64px}
+.panel h3{margin-bottom:6px}.panel .tag{display:inline-block;font-size:13px;color:var(--bg);background:var(--rose);border-radius:99px;padding:2px 10px;margin-bottom:10px}
+.flow{display:flex;flex-direction:column;gap:0;margin:12px 0}
+.step{background:var(--bg3);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14.5px}
+.step b{color:var(--rose);font-weight:600}
+.arrow{height:18px;margin-left:22px;border-left:2px solid var(--dusk);position:relative}
+.arrow::after{content:"";position:absolute;left:-6px;bottom:-1px;border:5px solid transparent;border-top:7px solid var(--dusk)}
+.files{font-size:13.5px;color:var(--mute);margin-top:10px}.files code{font-size:12.5px;color:var(--ink)}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 0}
+.tick{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;counter-reset:s}
+.tick div{flex:1 1 150px;background:var(--bg2);border-radius:10px;padding:10px 12px;font-size:14px;border-top:3px solid var(--dusk)}
+.tick div b{display:block;font-size:13px;color:var(--rose);font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+.pill{display:inline-block;border-radius:99px;padding:1px 10px;font-size:13px;font-weight:600;white-space:nowrap;color:#1a0f1f}
+.p-ok{background:var(--ok)}.p-warn{background:var(--warn)}.p-no{background:var(--no)}.p-q{background:var(--dusk);color:#fff}
+.groups{align-items:start;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
+details{background:var(--bg2);border-radius:12px;padding:4px 16px}
+summary{cursor:pointer;padding:12px 0;list-style:none;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}
+summary::-webkit-details-marker{display:none}
+summary h3{font-size:18px}summary .mute{font-size:14px}
+details ul{margin:0 0 14px;padding-left:18px;font-size:14.5px}details li{margin:3px 0}ul.cases li{margin:0 0 10px}
+details li code{font-size:13px;color:var(--rose)}
+.cmd{background:var(--bg2);border-radius:12px;margin:12px 0;overflow:hidden}
+.cmd .hd{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 8px 0 14px;flex-wrap:wrap}
+.cmd .hd span{font-size:14.5px;font-weight:500}.cmd .hd em{font-style:normal;color:var(--mute);font-size:13.5px;font-weight:400}
+.cmd pre{margin:0;padding:10px 14px 14px;font:13.5px/1.55 "JetBrains Mono",monospace;color:#f3e9f7}
+button.cp{font:500 14px Inter,sans-serif;color:var(--ink);background:var(--bg3);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 14px;cursor:pointer}
+button.cp:hover,button.cp:focus-visible{border-color:var(--rose)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:0 24px}
+.note{border-left:3px solid var(--rose);padding:4px 12px;color:var(--mute);font-size:14.5px;margin:10px 0}
+footer{padding:30px 0 50px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<nav><div class="wrap tabs" role="tablist"><a href="#hld" data-v="hld">Overview (HLD)</a><a href="#lld" data-v="lld">Low-level design</a><a href="#flows" data-v="flows">Flows and edge cases</a><a href="#design" data-v="design">Design decisions</a></div></nav>
+<main class="view" id="hld">
+<div class="wrap sub"><a href="#arch">Architecture</a><a href="#levels">Levels</a><a href="#evals">Evals</a><a href="#curl">Try it with curl</a><a href="#run">Run the evals</a></div>
+<header class="wrap">
+<h1>A tick touches only its own symbol's rules, and every alert is written once</h1>
+<p class="mute">High-level design of the Go alert engine, drawn from the code of the final build (main 6572146, live on Fly as v20) and its README. Click any box to see what is inside.</p>
+<div class="figs">
+<div class="fig"><b>256</b><span>locked parts in the symbol table: no global lock per tick</span></div>
+<div class="fig"><b>1 tx</b><span>alert and its flag always saved together</span></div>
+<div class="fig"><b>610</b><span>credits per minute, 110 kept for traders</span></div>
+<div class="fig"><b>36 ms</b><span>p99 tick to saved alert, 1M users at 5,000 ticks/s*</span></div>
+</div>
+<p class="hint">*QA gate G-TARGET on the 12:30 UTC build (slot arrays), Mac, 4 cores. The README's Linux VM run: p99 10 ms. Hot symbol p99 25 ms; 100,000-alert storm exactly once, p99 8 ms; 1M rules serve 2.8 s after restart.</p>
+</header>
+
+<section id="arch"><div class="wrap">
+<div class="archgrid">
+<figure style="margin:0"><div class="scroll" style="border-radius:14px">
+<svg class="main" id="main" viewBox="0 0 960 545" role="img" aria-label="Architecture: traders and Twelve Data feed a Go engine on Fly.io; ticks are sharded by symbol into per-symbol state, evaluated, and saved to bbolt with the alert in one transaction.">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8f7aa8"/></marker>
+<marker id="ahh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker></defs>
+<g id="edges"></g><g id="nodes"></g>
+</svg></div>
+<figcaption class="hint">Solid boxes run inside the engine; dashed boxes are outside it. Arrows show who calls whom. Highlighted arrows belong to the box you picked.</figcaption>
+</figure>
+<aside class="panel" id="panel" aria-live="polite"></aside>
+</div>
+<h3 style="margin-top:34px">Follow one live tick</h3>
+<div class="tick" id="tick"></div>
+</div></section>
+
+<section id="levels"><div class="wrap">
+<h2>Levels: what each one asks and where we stand</h2>
+<p class="mute">A level scores only if it fully passes the hidden checks. Points are published only for levels 1 to 3 (in <code>run_evals.py</code>). Status comes from the engine README and the engine thread’s run of the public evals on the Fly URL (40/40 for levels 1 to 3 at 10:10 UTC today), not re-run for this page.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Level</th><th>What the judges check</th><th>Points</th><th>Our status</th><th>Where it lives</th></tr></thead><tbody id="lv"></tbody></table></div>
+</div></section>
+
+<section id="evals"><div class="wrap">
+<h2>Evals: what each group checks</h2>
+<p class="mute">Public cases are in <code>evals/public_cases.json</code>; the hidden set has the same kinds of checks on other symbols, operators and deeper nesting. Click a group to see its cases.</p>
+<div class="groups" id="eg"></div>
+<h3 style="margin:28px 0 10px">New evals found beyond the public set</h3>
+<div class="groups" id="eg2"></div>
+<p class="note">Daily expectations go stale: crypto and forex at 00:00 UTC Dec 13 (04:00 Dubai), stocks on Monday Dec 14.</p>
+</div></section>
+
+<section id="curl"><div class="wrap">
+<h2>Try every endpoint with curl</h2>
+<p class="mute">Set these once in your shell, then copy any block. Nothing here holds a secret; /eval/ticks is public per the updated brief. Responses shown are the shapes the code returns.</p>
+<div id="cs"></div>
+</div></section>
+
+<section id="run"><div class="wrap">
+<h2>Run the engine and the evals</h2>
+<div class="cols"><div id="r1"></div><div id="r2"></div></div>
+</div></section>
+
+</main>
+<main class="view" id="lld">
+<div class="wrap sub"><a href="#er">Data model</a><a href="#norm">Normalization</a><a href="#mem">In-memory model</a><a href="#routes">Routes</a><a href="#errs">Errors</a><a href="#logic">Handling logic</a></div>
+<header class="wrap lhead"><h1 style="max-width:26ch">Six bbolt buckets, one writer, one apply() for every tick</h1>
+<p class="mute">Low-level design read from the engine code (<code>app/*</code>, <code>internal/*</code>). Keys and field names are exact; pseudocode is condensed from the Go.</p></header>
+
+<section id="er" style="border-top:0"><div class="wrap">
+<h2>Data model (what is on disk)</h2>
+<p class="mute">There is no user or symbol table: <code>user_id</code> and the symbol name are prefixes in the keys. Values are JSON except <code>symbol_rule_state</code>, which is one byte. <code>daily_state</code> and <code>news_seen</code> do for daily and news rules what <code>symbol_rule_state</code> does for stream rules. Keys use a <code>\0</code> separator, so a prefix scan returns one user's rules in order (alerts append to one log and are found through a per-user index in memory).</p>
+<div class="scroll"><svg class="d" id="erd" viewBox="0 0 1000 680" style="min-width:760px" role="img" aria-label="Entity relationship model: user owns rules and alerts; a rule has one rule_state row per symbol while active and many alerts; a symbol has one symbol_state."></svg></div>
+<p class="hint">Dashed entities are implicit (only key prefixes). Numbers on lines are cardinalities.</p>
+</div></section>
+
+<section id="norm"><div class="wrap">
+<h2>Data model and normalization</h2>
+<p>The store is a key-value B+tree with no joins, so each bucket is shaped around the one read that uses it, not normalized like SQL tables. Measured against relational forms: <b>rules is not even strict 1NF</b> (symbols is a list, condition is a nested tree). <b>symbol_rule_state, daily_state and news_seen are in BCNF</b> (all key, or key plus one fact about the whole key). <b>alert_log is 2NF</b>: it copies rule_name (user_id is now stored once, in the value). Every copy is deliberate except one: deleting a rule does not remove its state rows in the same transaction.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Bucket</th><th>Form</th><th>Duplication or nesting</th><th>Why</th><th>Possible anomaly and guard</th></tr></thead><tbody>
+<tr><td><b>rules</b></td><td>NF² (nested), not strict 1NF</td><td>symbols[] and the condition tree live inside the rule JSON</td><td>a rule is one aggregate: created, listed and deleted whole, never queried by its parts; the symbol → rules index is rebuilt in memory at startup</td><td>none: rules cannot be edited, only created and deleted</td></tr>
+<tr><td><b>symbol_rule_state</b></td><td>BCNF</td><td>none: key (symbol, rule_id), row present only while active</td><td>one key read per (rule, symbol) at startup; written with its alert</td><td>orphan row if the engine crashes between deleting a rule and deleting its state (see the flaw below)</td></tr>
+<tr><td><b>alert_log</b></td><td>2NF</td><td>rule_name copied from the rule; key is a global sequence, so every insert appends</td><td>alert history is immutable and must read correctly after its rule is deleted. GET /alerts uses an in-memory per-user index of (detected_at, seq), 16 B per alert, rebuilt at startup from fixed record headers</td><td>stale name if a rule were renamed: there is no rename, so the copy can never diverge. The index is derived data: lost on a crash, rebuilt from the log</td></tr>
+<tr><td><b>symbol_state</b></td><td>derived data (a checkpoint)</td><td>last tick, value slots and candles: values can be recomputed from candles</td><td>restart resumes candles and crossings without refetching; flushed every second</td><td>at most 1 s stale after a crash; never decides exactly-once (flags do)</td></tr>
+<tr><td><b>daily_state</b></td><td>BCNF</td><td>none: key (rule_id, symbol) → {date, active}</td><td>one read per daily check</td><td>orphan on crash during delete, as above</td></tr>
+<tr><td><b>news_seen</b></td><td>BCNF</td><td>none: key (rule_id, symbol, release_id)</td><td>dedupe check is one key lookup, written with the alert</td><td>orphans as above; grows with releases (no expiry yet)</td></tr>
+</tbody></table></div>
+<h3 style="margin-top:22px">What 3NF would cost</h3>
+<p>A normalized design would split rules into rules(rule_id, user_id, name), rule_symbols(rule_id, symbol), condition_nodes(node_id, rule_id, parent, kind, op) and operands(node_id, side, kind, params), and alerts into alerts(…, rule_id) plus alert_values(alert_id, key, value), with the rule name joined in on read.</p>
+<ul>
+<li><b>Tick path:</b> nothing changes, because ticks never touch disk to evaluate: rules are compiled into memory once. Exactly-once still needs alert + flag in one transaction either way.</li>
+<li><b>Startup:</b> rebuilding 1M rules from about 10 node and operand rows each means about 10M reads instead of 1M, so the 2–9 s restart grows several times, toward level 3’s 30 s limit.</li>
+<li><b>GET /alerts:</b> one join per alert to fetch the name, and a deleted rule would leave its alerts nameless.</li>
+<li><b>Writes:</b> an alert becomes 1 + (number of values) rows: more random B-tree inserts, which the QA profile already shows are the costliest thing per tick.</li>
+</ul>
+<p class="note">The real flaw: <code>rule.Service.Delete</code> deletes the rule in one transaction and each listener deletes its state rows in its own. A crash in between leaves orphan rows. They are harmless (never loaded, because no rule refers to them) but they leak space. The fix is to delete the rule and all its state rows in one transaction, or to sweep orphans at startup. Sent to the engine thread as a post-freeze item.</p>
+</div></section>
+
+<section id="mem"><div class="wrap">
+<h2>In-memory model (what a tick touches)</h2>
+<div class="cols"><div>
+<pre class="pc">stream.<b>Service</b>
+├─ symbols   symbolTable  <i>// 256 parts, each:</i>
+│             { RWMutex, map[symbol]*symbolState }  <i>// own cache line</i>
+├─ shards    [64]chan Tick        <i>// 1,024 buffered each</i>
+├─ commit    *committer           <i>// the one writer, queue 4,096</i>
+└─ workers   WaitGroup            <i>// joined on shutdown</i>
+
+<b>symbolState</b>  <i>// one per symbol, own lock</i>
+├─ rules  *ruleSet
+│   ├─ hot     []hotRule   <i>// {threshold, progAt, progLen, active, indexed}</i>
+│   ├─ arena   rule.Program <i>// every rule's program, back to back</i>
+│   ├─ cold    []*rule.Rule <i>// only read when a rule fires; nil = tombstone</i>
+│   ├─ bounds  []float64   <i>// sorted thresholds, searched alone</i>
+│   ├─ sorted, general, pending []int32
+│   └─ byID    map[ruleID]int32
+├─ series  *seriesSet    <i>// per interval: open candle, history, calcs</i>
+├─ slots   map[key]int   <i>// "price", "rsi:5min:14" → slot</i>
+├─ curV, prevV  []float64 <i>// values by slot; NaN = unknown</i>
+├─ last, minute time.Time <i>// arrival time; newest provider minute</i>
+└─ dirty   bool</pre>
+</div><div>
+<pre class="pc">rule.<b>Rule</b> {
+  ID "r_" + 16 hex, UserID, Name ≤ 200
+  Symbols  1..200, deduped, no spaces/commas
+  Raw      condition JSON (stored as sent)
+  Condition *Condition  <i>// parsed, not stored</i>
+  CreatedAt
+}
+
+rule.<b>Condition</b>  <i>// a tree, depth ≤ 32</i>
+  All  []*Condition    <i>// AND</i>
+  Any  []*Condition    <i>// OR</i>
+  Left, Right Operand  <i>// leaf</i>
+  Op   string → opFn(cur, prev Pair) bool
+
+<b>Operand</b> interface { Key(); Resolve(Snapshot) }
+  Const{value}  Price{}  Indicator{name, interval, params, output}
+  Field{endpoint, path}   <i>// fundamentals, 1day only</i>
+
+alert.<b>Alert</b> {
+  ID "a_" + seq, UserID, RuleID, RuleName, Symbol
+  TriggeredAt <i>// tick or candle time</i>
+  DetectedAt  <i>// engine clock</i>
+  Values map[string]float64
+}</pre>
+</div></div>
+</div></section>
+
+<section id="routes"><div class="wrap">
+<h2>Routes</h2>
+<p class="mute">Registered in <code>cmd/serve.go</code> on <code>gin.New()</code> with <code>Recovery → Logger</code>. Each domain's controller mounts its own routes.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Method and path</th><th>Handler → service</th><th>Success</th><th>Errors</th></tr></thead><tbody id="rt"></tbody></table></div>
+</div></section>
+
+<section id="errs"><div class="wrap">
+<h2>Errors: one shape, four kinds</h2>
+<p class="mute">Services return <code>apperr</code> kinds and never know about HTTP. <code>httpx.Fail</code> maps them; anything unclassified is logged and hidden as 500.</p>
+<div class="scroll"><table><thead><tr><th>apperr kind</th><th>HTTP</th><th>Body</th><th>Example</th></tr></thead><tbody>
+<tr><td>Invalid</td><td>400</td><td>{"error": reason}</td><td>symbols must be a non-empty array, for example ["EUR/USD"]</td></tr>
+<tr><td>NotFound</td><td>404</td><td>{"error": reason}</td><td>rule "r_…" not found for user "demo"</td></tr>
+<tr><td>Unauthorized</td><td>401</td><td>{"error": reason}</td><td>no longer used: /eval/ticks is public, as the brief now says</td></tr>
+<tr><td>Upstream</td><td>502</td><td>{"error": reason}</td><td>"AAPL: market data unavailable" (fixed text; provider errors never reach a response)</td></tr>
+<tr><td>anything else</td><td>500</td><td>{"error": "internal error"}</td><td>logged with slog, details never leak</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="logic"><div class="wrap">
+<h2>Handling logic</h2>
+<div class="cols"><div>
+<h3>POST /users/{id}/rules</h3>
+<pre class="pc">validUser(id)                    <i>// 1..128 chars, no \0</i>
+body ← read ≤ 64 KiB             <i>// else 400</i>
+req  ← decode {name, symbols, condition}
+symbols ← trim, dedupe, check ≤ 200
+cond ← <b>ParseCondition</b>(raw, depth ≤ 32)
+        all/any → children; leaf → left, op, right
+        operand → operandParsers[kind]  <i>// one map</i>
+        op      → operators[name]       <i>// one map</i>
+if rule.Daily() and rule.Intraday() → 400
+rule.ID ← "r_"+rand hex; save to <b>rules</b>
+for l in listeners: l.<b>RuleAdded</b>(rule)
+201 {rule_id, rule}</pre>
+<h3>stream.RuleAdded(rule)</h3>
+<pre class="pc">if rule.Daily(): return        <i>// daily worker owns it</i>
+for sym in rule.Symbols:
+  st ← table.getOrCreate(sym)    <i>// one of 256 parts</i>
+  lock st
+  rules.add(rule, active, slot)  <i>// compile program into arena,</i>
+                                 <i>// operands → slot indexes</i>
+    price-vs-const → pending (sorted on next tick)
+    else           → general
+  series.require(rule)           <i>// new intervals → warm-up</i>
+  unlock
+if a new live symbol → signal feed to subscribe</pre>
+<h3>Live tick: Feed → Submit → Ingest</h3>
+<pre class="pc">event.minute &lt; st.minute → series.<b>correct</b>  <i>// no rule check</i>
+Submit(t{arrival time}): shards[hash(symbol) % 64] ← t
+worker: <b>Ingest</b>(t)
+  st ← table.get(symbol); none → drop
+  lock st
+  fired, changed ← st.<b>apply</b>(t)
+  nothing → mark dirty (flusher saves it)
+  else commit.<b>enqueue</b>(write{alerts + flags})
+                                 <i>// worker moves on at once</i>
+committer: drain ≤ 1,024 writes → one bbolt tx</pre>
+</div><div>
+<h3>st.apply(tick) — shared by live and eval</h3>
+<pre class="pc">prevPrice ← curV[price]; swap curV/prevV
+series.update(t, curV)  <i>// candles; indicators on close</i>
+curV[price] ← t.Price; last ← t.Time
+rules.<b>visit</b>(prevPrice, t.Price):
+  general: every rule
+  bounds : sort.Search(min) … max   <i>// only crossed</i>
+  pending: one sorted merge pass   <i>// linear</i>
+  ok ← <b>program</b>(arena[at:at+len], curV, prevV)
+  ok  and !active → <b>Alert</b>{triggered_at: t.Time,
+                     detected_at: now}  <i>// values from tree</i>
+                     active ← true
+  !ok and  active → active ← false
+return fired, changed</pre>
+<h3>POST /eval/ticks → IngestBatch</h3>
+<pre class="pc">decode ≤ 8 MiB; every tick needs price, timestamp
+for each tick: symbol set, price &gt; 0, finite
+lock all symbols of the batch in <b>sorted</b> order
+                                 <i>// no deadlock between batches</i>
+check order vs saved last tick and within batch
+  → 400 "ticks[i]: … before the previous tick"
+for each tick: fired, changed += states[sym].<b>apply</b>(t)
+db.<b>Update</b>(persist(fired, changed, symbols))
+                                 <i>// alerts + flags + candles, one tx</i>
+200 {accepted: len(ticks)}</pre>
+<h3>Backtest(rule, days)</h3>
+<pre class="pc">1 ≤ days ≤ 1000; intraday rule → 400
+per symbol, in parallel:
+  candles ← time_series 1day, size days+3
+  drop the open candle (16:00 exchange / 00:00 UTC)
+  fill snapshots: indicator endpoints, fields
+  active ← condition on the day before the window
+  for each day: ok ← Evaluate(day, prevDay)
+     ok and !active → alert{symbol, date}
+     active ← ok
+any symbol failed upstream → 502</pre>
+<h3>Startup</h3>
+<pre class="pc">open bbolt; ensure buckets (migrate legacy rule_state)
+preload active flags        <i>// one scan</i>
+load rules in parallel      <i>// compile into arenas</i>
+start 64 workers + committer + flusher (1 s)
+start daily + news workers, feed, admin :9091
+ListenAndServe(:PORT)       <i>// 1M rules: serving in 2–9 s</i>
+SIGTERM → cancel ctx, Shutdown(10 s), join workers,
+          committer drains its queue, close DB</pre>
+</div></div>
+</div></section>
+</main>
+
+<main class="view" id="flows">
+<div class="wrap sub"><a href="#fc">Flowcharts</a><a href="#sm">Rule state machine</a><a href="#edge">Edge cases</a></div>
+<header class="wrap lhead"><h1 style="max-width:26ch">Every path ends in exactly one alert, a clear 400, or nothing</h1>
+<p class="mute">Flowcharts of the main paths, the per-rule state machine, and how each edge case is handled, with where it lives in the code.</p></header>
+<section id="fc" style="border-top:0"><div class="wrap">
+<h2>Flowcharts</h2>
+<div class="fl" id="fls"></div>
+</div></section>
+<section id="sm"><div class="wrap">
+<h2>Rule state machine, per (rule, symbol)</h2>
+<p class="mute">The only thing that decides whether an alert is written. The flag is a row in <code>rule_state</code> that exists only while active, and it is written in the same transaction as the alert.</p>
+<svg class="d" viewBox="0 0 900 260" style="max-width:900px" role="img" aria-label="Two states: inactive and active. Inactive to active when the condition is true, writing one alert and the flag in one transaction. Active to inactive when the condition is false, deleting the flag.">
+<defs><marker id="sa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker><marker id="sb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8f7aa8"/></marker></defs>
+<circle cx="220" cy="140" r="62" fill="#2f1d35" stroke="#8f7aa8" stroke-width="1.5"/><text x="220" y="136" text-anchor="middle" style="font-size:15px;font-weight:600">Inactive</text><text x="220" y="156" text-anchor="middle" class="fy">no rule_state row</text>
+<circle cx="680" cy="140" r="62" fill="#46284f" stroke="#ff8fa3" stroke-width="2"/><text x="680" y="136" text-anchor="middle" style="font-size:15px;font-weight:600">Active</text><text x="680" y="156" text-anchor="middle" class="fy">rule_state = 0x01</text>
+<path d="M275 112Q450 40 625 112" fill="none" stroke="#ff8fa3" stroke-width="2" marker-end="url(#sa)"/>
+<text x="450" y="52" text-anchor="middle" style="font-size:13px;font-weight:600;fill:#ff8fa3">condition true → write 1 alert + flag (one tx)</text>
+<path d="M625 170Q450 240 275 170" fill="none" stroke="#8f7aa8" stroke-width="1.6" marker-end="url(#sb)"/>
+<text x="450" y="236" text-anchor="middle" style="font-size:13px">condition false → delete flag (re-armed)</text>
+<path d="M170 105C110 60 110 220 170 175" fill="none" stroke="#8f7aa8" stroke-width="1.3" marker-end="url(#sb)"/><text x="40" y="145" class="fy">false: nothing</text>
+<path d="M730 105C790 60 790 220 730 175" fill="none" stroke="#8f7aa8" stroke-width="1.3" marker-end="url(#sb)"/><text x="800" y="145" class="fy">true: nothing</text>
+</svg>
+<p class="hint">crosses_above / crosses_below are true only on the crossing tick, so they leave Active on the next tick and can fire again at the next real crossing.</p>
+</div></section>
+<section id="edge"><div class="wrap">
+<h2>Edge cases</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Case</th><th>What the engine does</th><th>Where</th></tr></thead><tbody id="ec"></tbody></table></div>
+</div></section>
+</main>
+
+<main class="view" id="design">
+<div class="wrap sub"><a href="#obs">Observability</a><a href="#limiter">Rate limiter</a><a href="#dsa">Data structures</a><a href="#gor">Goroutines</a><a href="#libs">Stdlib vs custom</a><a href="#gaps">Not yet optimal</a></div>
+<header class="wrap lhead"><h1 style="max-width:28ch">Simple structures on the hot path, and the honest list of what billion-scale still needs</h1>
+<p class="mute">Read from the final build main 6572146 (live on Fly v20), plus the QA gate results and the judge-style review. Complexity uses R = rules on a symbol, k = rules whose threshold was crossed, S = symbols, U = a user's alerts.</p></header>
+
+<section id="obs" style="border-top:0"><div class="wrap">
+<h2>Observability: built in, and cheap on the tick path</h2>
+<div class="cols"><div>
+<div class="scroll"><table><thead><tr><th>Where</th><th>What it tells you</th></tr></thead><tbody>
+<tr><td><code>GET /healthz</code></td><td>liveness: uptime, version, symbols, rules. Fly’s check; ignores dependencies so a WebSocket blip never restarts the machine</td></tr>
+<tr><td><code>GET /readyz</code></td><td>503 unless the store answers and the WebSocket is connected; shows last_tick_age_seconds</td></tr>
+<tr><td><code>:9091/metrics</code></td><td>Prometheus, private admin port; Fly scrapes it into managed Prometheus / Grafana</td></tr>
+<tr><td><code>:9091/debug/pprof/</code></td><td>Go profiles, only with PPROF_ENABLED=true</td></tr>
+<tr><td>JSON logs (slog)</td><td>every line has request_id while serving a request (X-Request-ID echoed); LOG_LEVEL=debug logs each fired alert</td></tr>
+<tr><td><code>engine stats</code> line</td><td>once a minute: ticks, alerts, credits, 429s, reconnects, store errors, deepest shard queue, ws state, symbols, rules, goroutines</td></tr>
+</tbody></table></div>
+<p class="mute">Cost: two atomic adds and one lock-free histogram observe per tick; gauges are read only on scrape. A load test with and without it measured the same throughput.</p>
+</div><div>
+<div class="scroll"><table><thead><tr><th>Metric (alertengine_…)</th><th>Read it as</th></tr></thead><tbody>
+<tr><td>ticks_total{shard}</td><td>rate() = ticks/s; an uneven spread shows a hot symbol</td></tr>
+<tr><td>shard_queue_depth{shard}</td><td>near 1,024: disk or evaluator is the bottleneck</td></tr>
+<tr><td>tick_eval_seconds</td><td>histogram, tick received to alert saved</td></tr>
+<tr><td>alerts_fired_total</td><td>counted on commit, never for a rolled-back batch</td></tr>
+<tr><td>credits_used / remaining_this_minute</td><td>the limiter’s current minute</td></tr>
+<tr><td>credits_spent_total, credit_waits_total {priority}</td><td>interactive vs background spending and waiting</td></tr>
+<tr><td>twelvedata_requests_total{endpoint,outcome}</td><td>ok, error, rate_limited, cache_hit</td></tr>
+<tr><td>ws_connected, ws_reconnects_total, last_tick_timestamp_seconds</td><td>feed health</td></tr>
+<tr><td>store_errors_total{op}</td><td>failed bbolt transactions</td></tr>
+<tr><td>http_requests_total, http_request_duration_seconds</td><td>API traffic by route</td></tr>
+<tr><td>uptime_seconds, build_info, go_*, process_*</td><td>uptime, version, goroutines, GC, heap</td></tr>
+</tbody></table></div>
+</div></div>
+<div class="cmd"><div class="hd"><span>Watch it live <em>Fly CLI</em></span><button class="cp" type="button">Copy</button></div><pre><code>fly logs -a buoyant-pebble-180                          # live JSON logs
+fly logs -a buoyant-pebble-180 | grep '"engine stats"'   # one summary a minute
+fly proxy 9091 -a buoyant-pebble-180 &                  # then:
+curl -s localhost:9091/metrics | grep ^alertengine_
+curl -s https://buoyant-pebble-180.fly.dev/readyz
+# Grafana (fly-metrics.net):
+#   sum(rate(alertengine_ticks_total[1m]))
+#   histogram_quantile(0.99, rate(alertengine_tick_eval_seconds_bucket[5m]))
+#   alertengine_credits_remaining_this_minute</code></pre></div>
+</div></section>
+
+<section id="limiter"><div class="wrap">
+<h2>Rate limiter: a fixed window on the wall-clock minute, with a reserve</h2>
+<p>Twelve Data counts credits per calendar minute and resets them at :00. So the limiter does exactly that: one counter, reset when the minute changes. Background work (daily passes, news) may use up to <b>500</b> per minute; interactive work (backtests, warm-up) may use all <b>610</b>, so the last 110 are always free for a waiting trader. On a 429 the minute is marked spent and every caller sleeps until :00 (at most 3 attempts per call).</p>
+<svg class="d" viewBox="0 0 900 230" role="img" aria-label="Credits used per minute climb to 500 for background work, up to 610 for interactive work, then reset to zero at each minute boundary." style="max-width:900px">
+<defs><marker id="la" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ff8fa3"/></marker></defs>
+<line x1="60" y1="190" x2="880" y2="190" stroke="#8f7aa8"/><line x1="60" y1="20" x2="60" y2="190" stroke="#8f7aa8"/>
+<line x1="60" y1="40" x2="880" y2="40" stroke="#ff8fa3" stroke-dasharray="5 4"/><text x="66" y="34" style="font-size:12px;fill:#ff8fa3">610 total (interactive may use it all)</text>
+<line x1="60" y1="64" x2="880" y2="64" stroke="#8fe3b0" stroke-dasharray="5 4"/><text x="690" y="58" style="font-size:12px;fill:#8fe3b0">500 background cap · 110 reserved</text>
+<polyline fill="none" stroke="#fff" stroke-width="2" points="60,190 160,64 330,64 330,190 400,120 460,64 500,40 600,40 600,190 700,150 870,110"/>
+<text x="150" y="206" class="fy">12:00</text><text x="320" y="206" class="fy">12:01</text><text x="590" y="206" class="fy">12:02</text><text x="860" y="206" class="fy">12:03</text>
+<text x="170" y="100" class="fy">daily pass hits 500, waits</text><text x="470" y="100" class="fy">backtest uses reserve</text><text x="660" y="140" class="fy">429 → wait to :00</text>
+</svg>
+<div class="scroll" style="margin-top:14px"><table><thead><tr><th></th><th>Ours: fixed window per minute</th><th>golang.org/x/time/rate: token bucket</th></tr></thead><tbody>
+<tr><td>Model</td><td>counter reset at each :00, cap 610 (500 for background)</td><td>tokens refill at r per second up to burst b</td></tr>
+<tr><td>Matches Twelve Data’s accounting</td><td><b>yes</b>: same window, same reset</td><td>no: with b = 610 and r = 10.2/s, a full bucket at 12:00:00 plus a minute of refill can spend about 1,220 inside one calendar minute, which earns 429s. To be safe, b must be small, which kills useful bursts</td></tr>
+<tr><td>Burst at the start of a minute</td><td>allowed (good for a backtest; can pile up at :00)</td><td>smooth</td></tr>
+<tr><td>Priorities / reserve</td><td>built in (two caps)</td><td>needs two limiters or a wrapper</td></tr>
+<tr><td>Thread safety, context cancel</td><td>mutex + ctx-aware wait</td><td>same, out of the box</td></tr>
+<tr><td>Clock skew vs provider</td><td>a few hundred ms of skew can split our minute across two of theirs; the 429 path recovers</td><td>same risk</td></tr>
+</tbody></table></div>
+<p class="note">Verdict: keep the fixed window as the hard cap, because it is the provider’s own rule. Combining helps: put an <code>x/time/rate</code> pacer (about 8 per second) in front of background work only, so a daily pass spreads its 500 over the minute instead of firing them at :00, and leave interactive calls unpaced. Also budget a small margin (for example 600 of 610) to absorb clock skew.</p>
+</div></section>
+
+<section id="dsa"><div class="wrap">
+<h2>Data structures and algorithms, component by component</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Component</th><th>Structure and algorithm</th><th>Cost</th><th>Why this, not the alternative</th></tr></thead><tbody id="dsat"></tbody></table></div>
+</div></section>
+
+<section id="gor"><div class="wrap">
+<h2>Goroutine model: who owns what</h2>
+<div class="cols"><div>
+<pre class="pc"><b>main</b>  signal.NotifyContext(SIGINT, SIGTERM) → ctx
+ ├─ http.Server.ListenAndServe   <i>// 1 goroutine per connection</i>
+ ├─ admin listener :9091         <i>// /metrics, pprof</i>
+ ├─ Feed.Run(ctx)                <i>// reconnect loop, backoff 1 → 5 s</i>
+ │   ├─ reader goroutine → msgs chan(1024)
+ │   └─ session loop: select{ctx, readErr, Changed,
+ │                       heartbeat 10 s, msgs}
+ │        └─ Submit → shards[hash(sym) % 64]
+ ├─ 64 × shard worker            <i>// chan Tick(1024) each</i>
+ │     owns: order of its symbols' ticks; never touches disk
+ ├─ committer                    <i>// the only stream writer</i>
+ │     chan write(4096) → ≤ 1,024 per bbolt tx
+ ├─ flusher (1 s)                <i>// dirty symbol_state</i>
+ ├─ stats reporter (1 min)       <i>// "engine stats" line</i>
+ ├─ daily Worker.Run             <i>// ticker 1 h + added chan</i>
+ │     └─ pool of 8 per pass
+ ├─ news Worker.Run              <i>// ticker 5 min + kick</i>
+ │     └─ pool of 8 per poll
+ ├─ warm-up per (symbol, interval)  <i>// one in flight each</i>
+ └─ backtest: 1 goroutine per symbol of the rule</pre>
+</div><div>
+<h3>Locks</h3>
+<ul>
+<li>Symbol table: 256 RWMutexes, one per part, each on its own cache line. No lock is taken by every tick.</li>
+<li><code>symbolState.mu</code>: everything about one symbol. Eval batches lock their symbols in sorted order, so batches never deadlock.</li>
+<li>Limiter, cache, worker maps: short critical sections, no I/O inside.</li>
+<li>bbolt: one writer, and only the committer writes for the stream.</li>
+</ul>
+<h3>Backpressure and shutdown</h3>
+<ul>
+<li>Every queue is bounded: a full commit queue slows shards, a full shard slows the feed. Depths are metrics.</li>
+<li>SIGTERM: ctx cancels, HTTP drains for up to 10 s, shard workers and the committer are joined (the committer saves its queue), then the DB closes.</li>
+<li>kill -9 skips all that; correctness never depends on it because an alert and its flag are one write.</li>
+<li>Still open from the review: the WS reader can block after a session ends, and warm-up goroutines are not joined.</li>
+</ul>
+</div></div>
+</div></section>
+
+<section id="libs"><div class="wrap">
+<h2>Standard library or a known package, versus custom code</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Need</th><th>We use</th><th>Known option</th><th>Call</th></tr></thead><tbody id="libt"></tbody></table></div>
+</div></section>
+
+<section id="gaps"><div class="wrap">
+<h2>Billion-scale work: done, in progress, open</h2>
+<p class="mute">Items found by design review, the QA gates and the judge-style review. All four review P0 fixes, symbol search and the append-only alert log are in the final build 6572146.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Status</th><th>Issue</th><th>Fix</th></tr></thead><tbody id="gapt"></tbody></table></div>
+</div></section>
+</main>
+
+<footer class="wrap">Built from <code>alertengine/</code> (README, <code>cmd/serve.go</code>, <code>app/*</code>, <code>fly.toml</code>), the brief in <code>hackathon-backend/README.md</code>, <code>evals/</code>, and <code>docs/EVALS.md</code> plus <code>evals/rust/</code> on the Mac. Items marked "not verified" were not run while making this page.</footer>
+
+<script>
+{
+const N=[
+ {k:'traders',x:10,y:50,w:150,h:56,t:'Traders, agents, UI',s:'HTTPS + JSON',ext:1},
+ {k:'ws',x:10,y:190,w:150,h:56,t:'Twelve Data WebSocket',s:'live prices',ext:1},
+ {k:'judge',x:10,y:290,w:150,h:56,t:'Judges’ eval script',s:'EVAL: ticks, no auth',ext:1},
+ {k:'tdrest',x:10,y:440,w:150,h:56,t:'Twelve Data REST',s:'candles, indicators, fields',ext:1},
+ {k:'api',x:215,y:40,w:165,h:120,t:'REST API (gin)',s:'rules, alerts, symbols, UI'},
+ {k:'feed',x:215,y:190,w:165,h:56,t:'WebSocket feed',s:'reconnects in ≤ 5 s'},
+ {k:'evalctl',x:215,y:290,w:165,h:56,t:'/eval/ticks handler',s:'whole batch or nothing'},
+ {k:'obs',x:215,y:488,w:165,h:40,t:'Health + metrics',s:'/healthz /readyz :9091'},
+ {k:'rules',x:430,y:40,w:165,h:50,t:'Rule service',s:'parse, validate, notify'},
+ {k:'backtest',x:430,y:110,w:165,h:50,t:'Daily + news workers',s:'backtest, hourly, 5-min news'},
+ {k:'shards',x:430,y:190,w:165,h:56,t:'Shard workers × 64',s:'hash(symbol), bounded'},
+ {k:'limiter',x:430,y:440,w:165,h:56,t:'Credit limiter + cache',s:'610/min, 110 reserved'},
+ {k:'symstate',x:650,y:160,w:280,h:200,t:'Per-symbol state',s:'256-part table',big:1},
+ {k:'candles',x:665,y:203,w:250,h:42,t:'Candles + indicators',s:'1min · 5min · 1h, incremental'},
+ {k:'index',x:665,y:252,w:250,h:42,t:'Rule set: index + programs',s:'threshold search, flat arena'},
+ {k:'evaluator',x:665,y:301,w:250,h:42,t:'Rule evaluator',s:'fire on false → true'},
+ {k:'committer',x:650,y:378,w:280,h:40,t:'Group committer (one writer)',s:'≤ 1,024 writes per tx'},
+ {k:'store',x:650,y:448,w:270,h:52,t:'bbolt on volume',s:'rules · state · alert_log · symbols'},
+];
+const E=[
+ {a:'traders',b:'api',d:'M160 78H213',l:'requests',lx:166,ly:72},
+ {a:'api',b:'rules',d:'M380 65H428',l:'CRUD',lx:388,ly:59},
+ {a:'api',b:'backtest',d:'M380 135H428',l:'backtest',lx:384,ly:129},
+ {a:'rules',b:'symstate',d:'M595 72H790V158',l:'RuleAdded / Deleted',lx:640,ly:66},
+ {a:'rules',b:'store',d:'M595 52H945V474H922',l:'saves rule',lx:870,ly:46},
+ {a:'ws',b:'feed',d:'M160 218H213',l:'price',lx:170,ly:212},
+ {a:'feed',b:'shards',d:'M380 218H428',l:'Submit',lx:385,ly:212},
+ {a:'shards',b:'symstate',d:'M595 218H648',l:'in order',lx:598,ly:212},
+ {a:'judge',b:'evalctl',d:'M160 318H213',l:'POST',lx:170,ly:312},
+ {a:'evalctl',b:'symstate',d:'M380 318H648',l:'IngestBatch: same apply()',lx:440,ly:312},
+ {a:'symstate',b:'committer',d:'M790 360V376',l:'',lx:0,ly:0},
+ {a:'committer',b:'store',d:'M790 418V446',l:'alert + flag, one tx',lx:798,ly:437},
+ {a:'backtest',b:'limiter',d:'M595 145H615V455H597',l:'daily data',lx:620,ly:430,dash:1},
+ {a:'symstate',b:'limiter',d:'M650 345H560V438',l:'warm-up',lx:566,ly:395},
+ {a:'limiter',b:'tdrest',d:'M430 468H162',l:'≤ 610 credits/min',lx:240,ly:462},
+];
+const D={
+traders:{tag:'Outside the engine',t:'Traders, agents and the UI',p:'People use the trader UI at / (served by the same binary); agents use the REST API. Both describe a rule as JSON, get a rule id back, and read alerts later. GET /openapi.json describes every endpoint and the full rule schema.',f:['Write a rule: <b>all</b> / <b>any</b> / <b>left op right</b>, nested','POST /users/{id}/rules','<b>201</b> {"rule_id"} or <b>400</b> {"error": what to fix}','GET /users/{id}/alerts?since=… returns each alert once'],c:'app/web, app/docs/openapi.json'},
+api:{tag:'HTTP layer',t:'REST API (gin)',p:'gin.New() with an explicit chain: request id, panic recovery, slog request logger, metrics. Each domain registers its own routes. Every error is {"error": "..."}; unknown routes return JSON 404. Probes and metrics live in app/health and internal/obs.',f:['Request (X-Request-ID kept or generated)','<b>Recovery</b> → <b>Logger</b> → metrics','Route → domain controller','Service → bbolt','JSON response or {"error"}'],c:'cmd/serve.go, internal/httpx, app/*/controller.go'},
+rules:{tag:'Control plane',t:'Rule service',p:'Parses the condition tree (all, any, comparison) up to 32 deep, checks every operand, operator, interval and indicator output, caps rules per user, and rejects a rule that mixes stream intervals with 1day data or fields. A valid rule is saved, then pushed to its listeners: the stream (tick rules), the daily worker and the news worker. Adding an operator or operand is one map entry.',f:['Rule JSON','<b>ParseCondition</b>: tree, depth ≤ 32','Validate operands, intervals, outputs, symbols','Save to <b>rules</b>','Notify stream, daily and news workers'],c:'app/rule/{condition,operand,service,repository}.go'},
+backtest:{tag:'Levels 1, 6, 7, 8',t:'Daily and news workers',p:'Backtest replays a rule over the last N closed daily candles with the same evaluator, starting in the state of the day before the window. The live daily worker checks each daily rule once per new closed candle (hourly pass, new rules at once). The news worker polls each symbol with news rules every 5 minutes and fires once per new press release. Both run as background priority, so they never take the 110 credits kept for backtests.',f:['Backtest: time_series 1day, drop the open candle','Indicators and fields from the API, shared by every user','Evaluate day by day; fire on false → true','Daily worker: daily_state {date, active} per (rule, symbol)','News: news_seen key per (rule, symbol, release)'],c:'app/daily, app/news'},
+ws:{tag:'Outside the engine',t:'Twelve Data WebSocket',p:'The only source of live prices for level 2. Its timestamp is the minute a price belongs to (organizers confirmed), so the engine uses arrival time as the tick time and the minute to place the price in its candle.',f:['wss://ws.twelvedata.com/v1/quotes/price','subscribe in chunks to the symbols rules need','price events'],c:'cmd/config.go'},
+feed:{tag:'Data plane',t:'WebSocket feed',p:'Keeps its subscriptions equal to the symbols live rules need. A price is stamped with its arrival time (that is triggered_at). An event for an older minute than the newest seen corrects that closed candle and its indicators without evaluating rules. Quiet or dropped sockets reconnect with backoff 1 s to 5 s.',f:['Connect + subscribe <b>LiveSymbols</b> (chunked)','On <b>Changed</b>: subscribe / unsubscribe the diff','Price → Tick{symbol, price, arrival time, minute}','<b>Submit</b> to the symbol’s shard','Quiet 30 s or closed → reconnect'],c:'app/stream/worker.go'},
+shards:{tag:'Data plane',t:'Shard workers × 64',p:'Live ticks go to one of TICK_SHARDS (64) goroutines by a hash of the symbol, so a symbol’s ticks stay in order and different symbols run in parallel. Workers never write to disk themselves: they hand writes to the committer and move on. Queues hold 1,024 ticks; queue depth is a metric.',f:['Tick','hash(symbol) → shard','Bounded channel (1,024)','Look up symbol in its table part, lock it','apply(tick) → enqueue writes'],c:'app/stream/service.go'},
+judge:{tag:'Outside the engine',t:'Judges’ eval script',p:'Hidden stream checks send ticks for EVAL: symbols with no auth (the brief changed at 09:59 UTC) and read /alerts right after the 200. EVAL: symbols never touch the WebSocket and their clock is the tick timestamps.',f:['Create rules on EVAL:… via the normal API','POST /eval/ticks, no auth header','Read /alerts immediately'],c:'hackathon-backend/README.md'},
+evalctl:{tag:'Levels 2 and 4 checks',t:'/eval/ticks handler',p:'Public. Validates the whole batch first (symbol, price, timestamp, order against the saved last tick), locks the batch’s symbols in sorted order, applies every tick through the same apply() as live ticks, and commits alerts, flags and candles in one transaction before answering 200. Real-symbol ticks dated more than a minute ahead get a 400, so nobody can freeze a live symbol; a failed commit puts the changed flags back so a retry works.',f:['Decode ≤ 8 MiB body','Validate every tick (order, prefix)','apply() each tick: same code as WebSocket','One tx: alerts + state + candles','<b>200</b> {"accepted": N}'],c:'app/stream/controller.go, service.go'},
+symstate:{tag:'Heart of the engine',t:'Per-symbol state',p:'Symbols live in a table split into 256 independently locked parts, so no lock is shared by every tick. Each symbol owns its rules, candles, value slots and its own lock. A tick only reads its own symbol, so its cost does not grow with users. Click the inner boxes for the steps of apply().',f:['Find symbol in its table part','Lock symbol','<b>Candles + indicators</b> → value slots','<b>Rule set</b> picks rules to visit','<b>Evaluator</b> runs each program, flips flags','Queue alerts + state changes to the committer'],c:'app/stream/{table,service}.go'},
+candles:{tag:'Level 4: done',t:'Candles + indicators',p:'For each interval a rule uses, ticks build candles; a candle closes when the first tick of the next interval arrives, and an interval with no ticks makes no candle (as the API does). On close each indicator updates in O(1): sma, ema, rsi, macd, bbands, roc, with output selecting a line. Live series warm up from /time_series and re-warm after a gap. An integration test matches the API within 0.0002%.',f:['Tick price + minute','Same bucket? update the open candle','New bucket? close previous candle','Update indicators; write values into slots','Older minute? correct that candle, no rule check'],c:'app/stream/series.go, app/indicator'},
+index:{tag:'Level 5',t:'Rule set: index + compiled programs',p:'Rules comparing price with a constant are sorted by threshold; a tick from p0 to p1 binary-searches a plain []float64 of thresholds and visits only those in [p0, p1]. Each rule is compiled to a flat program whose operands are slot indexes, and a symbol’s programs sit back to back in one arena, with the hot fields (flag, program offset) in one contiguous slice. Deleting leaves a tombstone; the set compacts when tombstones outnumber live rules.',f:['bounds []float64 → sort.Search(min(p0,p1))','Walk to max(p0,p1): only crossed thresholds','+ every non-threshold rule','hot[i] → arena[progAt : progAt+progLen]','Evaluate program over Values (no hashing)'],c:'app/stream/index.go, app/rule/program.go'},
+evaluator:{tag:'Exactly once',t:'Rule evaluator',p:'A program decides the same truth as the condition tree, on the current and previous value slots. crosses_* needs a previous value; indicators change only at candle close, so an indicator crossing is true only on the closing tick. Fire when false → true, re-arm after false. The flag is per (symbol, rule) and is written with its alert in one transaction.',f:['run program(curV, prevV)','true and not active → <b>alert</b>, set active','false and active → clear active','triggered_at = arrival (live) or tick timestamp (eval)'],c:'app/rule/program.go, app/stream/service.go'},
+committer:{tag:'Group commit',t:'Group committer: the one writer',p:'bbolt allows one write transaction at a time and each costs an fsync, so shard workers queue their writes (queue 4,096) and keep going. The committer saves everything queued, up to 1,024 writes, in one transaction; a burst shares one fsync. An alert and its flag are one write, so they land together or not at all. If a batch fails, each write is retried alone.',f:['Shard enqueues write(alert + flag)','Committer drains the queue','One tx for ≤ 1,024 writes','On failure: retry each write alone','Metrics on commit: alerts_fired_total'],c:'app/stream/commit.go'},
+store:{tag:'Level 3',t:'bbolt on the Fly volume',p:'One embedded file. Buckets: rules, symbol_rule_state, alert_log (keyed by a global sequence, so every alert write is an append; polls read an in-memory per-user index of 16 B per alert), symbol_state, daily_state, news_seen. The legacy user_alerts bucket is migrated once, keeping alert ids. Startup loads every active flag in one pass and replays rules in parallel: 1M rules serve in about 2 to 9 s.',f:['<b>rules</b>: user \\0 rule_id','<b>symbol_rule_state</b>: symbol \\0 rule_id → active','<b>alert_log</b>: seq (append) + per-user index in memory','<b>symbol_state</b>, <b>daily_state</b>, <b>news_seen</b>','Startup: preload flags → parallel rule load'],c:'internal/store, app/*/repository.go'},
+limiter:{tag:'Level 7',t:'Credit limiter + cache',p:'One fixed window per wall-clock minute, as Twelve Data counts credits: 610 in total, background work stops at 500 so 110 stay free for backtests and warm-up. On a 429 the minute is marked spent and callers wait for the next :00. Responses are cached until the next daily close (fundamentals 20 h), identical calls share one request. Credits used and remaining are metrics.',f:['Cache hit? return','Same request in flight? share it','<b>Acquire</b>: background ≤ 500, interactive ≤ 610','Call API; 429 → wait for next minute','Cache until the next close'],c:'internal/twelvedata/{limiter,client,freshness}.go'},
+tdrest:{tag:'Outside the engine',t:'Twelve Data REST',p:'Daily candles, indicator values, fundamentals, news and stream warm-up history. Every call costs 1 credit. The key travels in the Authorization header, never in a URL, so it cannot appear in an error.',f:['/time_series','/rsi, /sma, … any indicator','/statistics, /earnings, /press_releases …','/stocks, /forex_pairs, /cryptocurrencies: symbol catalog, 3 credits a day'],c:'internal/twelvedata/client.go'},
+obs:{tag:'Observability',t:'Health and metrics',p:'GET /healthz is liveness (uptime, version, symbols, rules) and Fly’s health check. GET /readyz is 503 unless the store answers and the WebSocket is connected. Prometheus metrics and optional pprof live on the private admin port 9091; Fly scrapes them. Once a minute an "engine stats" log line sums ticks, alerts, credits, 429s, reconnects, store errors and queue depth.',f:['/healthz: uptime, version, symbols, rules','/readyz: store + WebSocket','<b>:9091/metrics</b>: ticks, latency, credits, ws, store','<b>engine stats</b> log line each minute','pprof with PPROF_ENABLED=true'],c:'app/health, internal/obs'},
+fly:{tag:'Deploy',t:'Fly.io machine',p:'Distroless Go binary from a two-stage Dockerfile; one machine always on in fra; HTTPS; a volume at /data for bbolt; /healthz checked every 15 s; :9091/metrics scraped into Fly’s managed Prometheus. Live at https://buoyant-pebble-180.fly.dev.',f:['fly volumes create data --size 1','fly secrets set TWELVEDATA_API_KEY=…','fly deploy','GET https://buoyant-pebble-180.fly.dev/healthz'],c:'Dockerfile, fly.toml'}
+};
+var esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ns='http://www.w3.org/2000/svg';
+const eg=document.getElementById('edges'),ng=document.getElementById('nodes');
+eg.innerHTML=`<rect class="frame" x="190" y="14" width="765" height="522" rx="16"/>`+E.map((e,i)=>`<path class="edge" id="e${i}" d="${e.d}" marker-end="url(#ah)"${e.dash?' stroke-dasharray="5 4"':''}/><text class="el" x="${e.lx}" y="${e.ly}">${esc(e.l)}</text>`).join('');
+const nodeSvg=n=>`<g class="node${n.ext?' ext':''}" data-k="${n.k}" tabindex="0" role="button" aria-label="${esc(n.t)}"><rect class="b" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="10"/>${n.big?`<text class="t" x="${n.x+14}" y="${n.y+22}">${esc(n.t)}</text><text class="s" x="${n.x+130}" y="${n.y+22}">${esc(n.s)}</text>`:`<text class="t" x="${n.x+n.w/2}" y="${n.y+n.h/2-3}" text-anchor="middle">${esc(n.t)}</text><text class="s" x="${n.x+n.w/2}" y="${n.y+n.h/2+13}" text-anchor="middle">${esc(n.s)}</text>`}</g>`;
+ng.innerHTML=N.map(nodeSvg).join('')+`<g class="node" data-k="fly" tabindex="0" role="button" aria-label="Fly.io machine"><rect class="b" x="770" y="4" width="170" height="22" rx="11"/><text class="t" x="855" y="19" text-anchor="middle" style="font-size:12px">Fly.io machine · /data volume</text></g>`;
+const panel=document.getElementById('panel');
+function show(k){
+ const d=D[k];if(!d)return;
+ document.querySelectorAll('.node').forEach(g=>g.classList.toggle('on',g.dataset.k===k));
+ E.forEach((e,i)=>{const p=document.getElementById('e'+i),h=e.a===k||e.b===k;p.classList.toggle('hot',h);p.setAttribute('marker-end',h?'url(#ahh)':'url(#ah)')});
+ panel.innerHTML=`<span class="tag">${esc(d.tag)}</span><h3>${esc(d.t)}</h3><p>${esc(d.p)}</p><div class="flow">${d.f.map(s=>`<div class="step">${s}</div>`).join('<div class="arrow"></div>')}</div><div class="files">Code: <code>${esc(d.c)}</code></div>`;
+}
+ng.addEventListener('click',e=>{const g=e.target.closest('.node');if(g)show(g.dataset.k)});
+ng.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const g=e.target.closest('.node');if(g){e.preventDefault();show(g.dataset.k)}}});
+ng.addEventListener('mouseover',e=>{const g=e.target.closest('.node');if(g&&matchMedia('(hover:hover)').matches)show(g.dataset.k)});
+show('symstate');
+
+document.getElementById('tick').innerHTML=[
+ ['1 Arrive','WebSocket price; arrival time = tick time'],['2 Shard','hash(symbol) → its worker, in order'],['3 Find','symbol in one of 256 table parts, lock it'],['4 Candles','update 1min / 5min / 1h; indicators on close → slots'],['5 Index','visit only crossed thresholds + other rules'],['6 Evaluate','flat program; false → true fires'],['7 Commit','alert + flag queued; one tx per batch'],['8 Read','GET /alerts?since= seeks to it']
+].map(([a,b])=>`<div><b>${a}</b>${b}</div>`).join('');
+
+const P={ok:'p-ok',warn:'p-warn',no:'p-no'};
+document.getElementById('lv').innerHTML=[
+ ['1 Daily data','Price and indicator rules on 1day via REST, all/any, backtest','10','ok','Done: public evals pass on the Fly URL','app/daily, app/rule'],
+ ['2 Stream','WebSocket prices, price rules, one alert per crossing, public URL','15','ok','Done: public evals pass; QA ticks gate 81/81 live','app/stream'],
+ ['3 Restart','After kill -9: rules kept, no repeated alerts, stream back within 30 s','15','ok','Done: passes with a real SIGKILL; 1M rules serve in 2–9 s','bbolt, one tx per alert + flag'],
+ ['4 Stream indicators','Candles from ticks, incremental sma/ema/rsi/macd/bbands/roc, warm-up, within 0.5% of the API','not published','ok','Done: matches the API within 0.0002%; FAQ semantics pinned by QA cases','app/stream/series.go, app/indicator'],
+ ['5 Stream at scale','Hundreds of users, thousands of rules, per-symbol lookup, bounded memory, < 1 s','not published','ok','Done: G-TARGET p99 36 ms at 1M users and 5,000 ticks/s; hot symbol 25 ms; storm 100k alerts exactly once','table.go, index.go, commit.go'],
+ ['6 Fundamentals','field on any endpoint in daily rules','not published','ok','Done: field on any endpoint, compared with values or fields','app/rule/operand.go, app/daily'],
+ ['7 Thousands of instruments','Daily rules for many users inside 610 credits, fresh data, wait on 429','not published','ok','Done: live daily worker, priority reserve, fake-API budget test','app/daily, internal/twelvedata'],
+ ['8 News and earnings','earnings via field; one alert per fresh news item','not published','ok','Built: earnings via field; news rules fire once per release','app/news'],
+ ['9 UI','A convenient trader UI to create rules and see active and fired ones','not published','ok','Built: trader UI at / from the same binary, with demo alerts','app/web'],
+].map(r=>`<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td><span class="pill ${P[r[3]]}">${r[3]==='ok'?'done':r[3]==='warn'?'partial':'not built'}</span> ${r[4]}</td><td><code>${r[5]}</code></td></tr>`).join('');
+
+// Each case: [id, what it sends, why that result is expected, the bug it catches]
+const G=[
+ {t:'Validation',ids:'V01–V08',lv:'Levels 1 and 2',w:'Each bad rule must get 400 with a reason that says what to fix, and each good rule gets 201 + rule_id. Every level needs this section to pass fully.',c:[
+  ['V01','RSI on interval "13min"','13min is not an interval we support (we take 1min, 5min, 15min, 1h, 1day)','accepting any string and failing later at evaluation'],
+  ['V02','op "between"','only gt, gte, lt, lte, crosses_above, crosses_below exist','a default branch that silently treats unknown ops as false'],
+  ['V03','operand {"vibes": {}}','operands are value, price, indicator, field','ignoring unknown keys and storing a rule that can never fire'],
+  ['V04','left + op but no right','a comparison needs both sides','nil dereference at evaluation time'],
+  ['V05','"symbols": []','a rule must watch at least one symbol','rules that sit in the store and never run'],
+  ['V06','raw body {"name": ','broken JSON','500 or panic instead of a 400 with a reason'],
+  ['V07','AAPL RSI(14) 1day < 30','valid daily rule','over-strict validation rejecting 1day indicators'],
+  ['V08','EUR/USD price crosses_above 1.085','valid stream rule','over-strict validation rejecting crossings']]},
+ {t:'CRUD',ids:'C01–C05',lv:'Levels 1 and 2',w:'Rules can be created, listed and deleted, and are private to their user.',c:[
+  ['C01','POST a valid rule','201 with rule_id','wrong status code or missing id'],
+  ['C02','GET /rules after create','the new rule_id is in the list','write not visible to the next read'],
+  ['C03','DELETE that rule','any 2xx','delete route missing or 405'],
+  ['C04','GET /rules after delete','the rule is gone','soft delete that still lists it'],
+  ['C05','GET /rules as another user','no rule from the first user','rules keyed by id only, leaking across users']]},
+ {t:'Daily backtest',ids:'D01–D13',lv:'Level 1',w:'backtest?days=30 must return exactly the expected (symbol, date) pairs: no misses, no extras, no repeats. Expected dates come from Twelve Data daily candles and its rsi/sma values; only closed candles count.',c:[
+  ['D01','AAPL price crosses_above 355','3 alerts: 11-11, 11-13, 11-25 (each is a day the close went from ≤ 355 to > 355)','treating gt as a crossing, or skipping re-crossings'],
+  ['D02','MSFT price crosses_below 460','2 alerts: 12-04, 12-09','sign errors in crosses_below'],
+  ['D03','SPY RSI(14) < 35','2 alerts: 11-05, 11-19. It fires when RSI drops under 35, stays silent while it stays under, and fires again after it has been above','firing every day the condition holds (no re-arm logic)'],
+  ['D04','AAPL price crosses_above SMA(20)','4 alerts; both sides move, so the crossing compares today and yesterday on both','comparing against a constant snapshot of the SMA'],
+  ['D05','MSFT all: RSI < 35 AND price < 480','2 alerts: the days both became true together','evaluating all as any, or firing per branch'],
+  ['D06','SPY any: price < 700 OR RSI < 30','1 alert: 11-20; the second branch never helps','evaluating any as all'],
+  ['D07','AAPL, MSFT, SPY price crosses_below SMA(20)','8 alerts in total, counted per symbol','sharing one state across symbols of a rule'],
+  ['D08','AAPL all[ any(RSI > 58, price > 356), price > SMA(20) ]','2 alerts: 11-11, 11-27','nesting depth bugs in the tree evaluator'],
+  ['D09','AAPL price > 1000','no alerts','false positives from bad data or open candles'],
+  ['D10','BTC/USD price crosses_below 50,000','2 alerts; crypto has a candle every calendar day','assuming US trading days for crypto'],
+  ['D11','ETH/USD RSI(14) < 20','3 alerts with re-arming in between','same as D03 on a 7-day market'],
+  ['D12','EUR/USD price crosses_below 1.0925','2 alerts; forex also trades every day here','losing precision on small prices'],
+  ['D13','GBP/USD all: RSI < 28 AND price < SMA(20)','2 alerts','mixing indicator series in one all']]},
+ {t:'Fundamentals',ids:'F01–F03',lv:'Level 6 (the script runs it but does not score it)',w:'The same backtest check, with field paths into fundamentals endpoints. A field is a current value, so it is the same on every day of the window.',c:[
+  ['F01','AAPL, MSFT: earnings.earnings.0.surprise_prc < 5 AND price crosses_below SMA(20)','2 alerts, MSFT only: AAPL’s latest surprise is ≥ 5%, so it never passes the gate','applying one symbol’s field to another, or index 0 not being the latest report'],
+  ['F02','AAPL: eps_actual > eps_estimate AND RSI < 45','2 alerts: field compared with field','fields only allowed against constants'],
+  ['F03','SPY: earnings…surprise_prc > 0','no alerts: an ETF has no earnings, so every comparison with it is false','erroring the whole backtest or treating missing as 0']]},
+ {t:'Stream',ids:'S01–S05 + 4 shape checks',lv:'Level 2',w:'Rules on live WebSocket prices. The script waits up to 60 s for alerts, then 30 s more to catch repeats.',c:[
+  ['S01','BTC/USD price > 0','exactly 1 alert, never repeated: the condition stays true forever','firing on every tick'],
+  ['S02','BTC/USD price < 0','0 alerts','false positives'],
+  ['S03','BTC/USD price crosses_above 0','0 alerts: price is always above 0, and the first tick has no previous value, so there is never a crossing','treating "no previous tick" as below the line'],
+  ['S04','ETH/USD any(price > 0, price < 0)','exactly 1 alert','any wired as all, or one alert per true branch'],
+  ['S05','EUR/USD price > 0','exactly 1 alert','subscribing crypto but not forex symbols'],
+  ['S-FIELDS','every alert','has alert_id, rule_id, symbol, triggered_at, detected_at, values','missing fields in the alert JSON'],
+  ['S-ORDER','every alert','triggered_at ≤ detected_at (0.5 s tolerance)','stamping alerts with the wrong clock'],
+  ['S-UNIQUE','all alert ids','no duplicates','id collisions across shards'],
+  ['S-ISOLATION','another user’s /alerts','sees none of these','alerts keyed without the user']]},
+ {t:'Restart',ids:'R01–R03',lv:'Level 3',w:'Run with --save-state, kill -9 the engine, start it, then run --after-restart.',c:[
+  ['R01','GET /rules for the saved user','every rule is still there','rules kept only in memory'],
+  ['R02','compare alerts before and after','none repeated, none lost','alert and active flag written separately, so a crash between them re-fires'],
+  ['R03','create a new BTC/USD price > 0 rule','it fires within 30 s','WebSocket not reconnecting or not resubscribing']]},
+ {t:'Eval ticks (Rust suite only)',ids:'T00–T05',lv:'The path the hidden level 2 and 4 checks use',w:'POST /eval/ticks gives exact, repeatable checks without waiting for the market. T01 now checks that the endpoint is public.',c:[
+  ['T00','create a rule on a fresh EVAL: symbol','201; if this fails the section stops','EVAL: symbols rejected by validation'],
+  ['T01','one tick with no auth header','200 {"accepted": 1}: the brief says the endpoint is public','auth left on, so every hidden check gets 401'],
+  ['T02','5 ticks; rule price crosses_above 100','{"accepted": 5}; exactly 2 alerts, with triggered_at equal to the two crossing ticks, readable at once','answering before alerts are saved, or using the engine clock'],
+  ['T03','a batch with an out-of-order tick','400 with a reason; no alert','applying part of a batch'],
+  ['T04','resend the good leading ticks','accepted and fire once more: proves T03 applied nothing','a half-applied batch moving the last-tick time'],
+  ['T05','20 batches × 100 ticks','all accepted; reports ticks/s and p50/p95/p99 per batch','slow persistence (no fsync batching)']]},
+];
+// Newly found: checks that are not in the public set
+const NEW=[
+ {t:'QA gates suite (our own, Python + Rust)',lv:'evals/qa: run_qa.py and cargo run -- --qa; thresholds in qa_cases.json',w:'A stricter suite built from every sentence of the brief and the organizers’ FAQ, plus 48 seeded random cases (depth 4, every operator and indicator). Expected alerts come from a small reference evaluator, and a case is kept only if two indicator variants agree. A change passes only if every gate passes.',c:[
+  ['ticks','84 cases, 892 exact alerts via /eval/ticks','live engine 81/81 (11:45 UTC)'],
+  ['validation','41 bad and good rules, exact {"error"} shape','live engine 41/41'],
+  ['contract','21 shape, ordering, since, 404, OpenAPI and output-selector checks','live engine 21/21'],
+  ['latency','p99 engine time: single tick 50 ms, batch 250 ms, create 100 ms, alerts 100 ms','local 4/4 (5–9 ms)'],
+  ['scale (black box)','G-OTHER-SYMBOLS, G-SAME-SYMBOL (≤ 10 µs extra per tick), G-FANOUT (300 users, one alert each)','local 3/3'],
+  ['G-CORES','throughput 1 → N cores ≥ 60% of linear','pass: x3.07 (77%)'],
+  ['G-SYMBOLS / -EVAL','4x users on 4x symbols keeps ≥ 75% ticks/s','tick path passes (x0.90–0.96); with writes x0.77 on Linux (pass), x0.69 on the Mac (fail, bar x0.75)'],
+  ['G-MEMORY','bytes per rule within x1.5 as rules grow 4x','pass: about 1,120 B/rule, flat'],
+  ['G-TARGET','1M users, 5,000 symbols, 5,000 ticks/s: p99 < 1 s, ≤ 2 KB/rule','pass: p99 36 ms'],
+  ['G-HOT / G-STORM','10% of rules on one symbol; 100k users cross on one tick','pass: p99 25 ms; 100,000 alerts exactly once, p99 8 ms'],
+  ['G-RESTART','1M rules: serving within 30 s','pass: 2.8 s (9.5 s on Linux with the alert index rebuild)'],
+  ['kill9.py','exactly once across two kill -9 mid-stream','5/5 on staging'],
+  ['K-EVAL-CASE','rule on EVAL:Qa…Mixed is listed as sent and fires only on that spelling','pass'],
+  ['G-PROFILE','no engine function > 25% CPU, lock wait < 15%','pass: hottest 3.5%']]},
+ {t:'Hidden-set checks to expect',lv:'Our reading of the brief: not published cases',w:'The brief says the hidden set has "other symbols, other operators, deeper nesting" and checks every level. These are the probes we expect, and how our engine answers each.',c:[
+  ['H-L2a','gte / lte on the stream, and crosses_below','same fire-once logic as gt; covered by TestOperators'],
+  ['H-L2b','nesting deeper than the public 2 levels','tree evaluator, any depth up to 32; deeper is a 400'],
+  ['H-L4a','RSI / EMA / MACD / BBands / ROC on 1min, 5min, 1h via /eval/ticks','candles close on the first tick of the next interval; values match the API within 0.0002% (integration test)'],
+  ['H-L4b','indicator crossing an indicator on eval ticks','both sides come from the same snapshot, so crosses works on two moving values'],
+  ['H-L5','thousands of rules, hundreds of users, latency < 1 s','per-symbol index; load test p99 5 ms at 4,000 ticks/s'],
+  ['H-L7','many symbols with daily rules, under 610 credits a minute, no burst on 429','background capped at 500/min, 110 reserved; 429 waits for the next minute (TestDailyLoadStaysWithinCredits)'],
+  ['H-L8','news rule fires once per new press release, earnings via field','news_seen key per (rule, symbol, release) in the alert’s tx'],
+  ['H-L3b','EVAL: candle and tick order survive kill -9','EVAL symbol state saved in the same tx as the batch'],
+  ['H-API','unsupported interval on the stream, e.g. 2h','400 naming the supported intervals']]},
+ {t:'Engine’s own Go tests',lv:'go test -race ./... (integration: go test -tags integration ./app/indicator/)',w:'Unit and property tests that guard the same behaviours offline, with captured candles and a fake clock.',c:[
+  ['TestPublicDailyCases','all 13 D cases on captured candles','level 1 without spending credits'],
+  ['TestThresholdIndexMatchesFullScan','property test: the index fires exactly what a full scan fires','level 5 correctness of the fast path'],
+  ['TestFireOnceAndRearm, TestCrossingNeedsPreviousTick','fire on false→true only; no crossing on the first tick','S01, S03, D03'],
+  ['TestOutOfOrderBatchIsRejectedWhole, TestEvalTicksEndpoint','all-or-nothing batches over HTTP','T02 to T04'],
+  ['TestRestartKeepsStateAndDoesNotRepeat','reopen the DB mid-stream, no repeat','R02'],
+  ['TestIndicatorsMatchAPI (integration)','incremental indicators vs the live API','level 4 within 0.5%'],
+  ['TestMACDMatchesTALibFromTheFirstValue, TestBBandsFractionalSD','indicator definitions match Twelve Data’s','level 4 edge values'],
+  ['TestLiveTickUsesProviderTime','triggered_at is the provider’s tick time','brief’s triggered_at definition'],
+  ['TestWarm…, TestGapAsksTheAPIOnce','warm-up from /time_series keeps local candles, refetches a gap once','level 4 warm-up'],
+  ['TestDailyLoadStaysWithinCredits','300 users, 3,000 rules, 2,000 symbols on a fake API that refuses over 610/min','level 7 budget'],
+  ['TestLimiter… (4 tests), TestClientWaitsForNextMinuteOn429','per-minute budget, reserve, 429 waits','level 7'],
+  ['TestClientCachesUntilStale, TestExpiry','cache lasts until the next daily close','level 7 freshness'],
+  ['TestNews… (7 tests)','once per release, late items, backfill never fires, restart, paging, delete','level 8'],
+  ['TestWorkerFiresOncePerCandle','live daily rule fires once per closed candle','level 1 and 7 live daily'],
+  ['TestParseConditionErrors, TestParseConditionDepthLimit, TestParseRule…','400 reasons, depth limit, symbol dedupe','V01 to V06']]},
+];
+const caseRow=c=>c.length===4?`<li><code>${esc(c[0])}</code> <b>${esc(c[1])}</b><br><span class="mute">Expect:</span> ${esc(c[2])}<br><span class="mute">Catches:</span> ${esc(c[3])}</li>`:`<li><code>${esc(c[0])}</code> <b>${esc(c[1])}</b><br><span class="mute">How we answer:</span> ${esc(c[2])}</li>`;
+const grp=g=>`<details><summary><h3>${esc(g.t)}</h3><span class="mute">${esc(g.ids?g.ids+' · ':'')}${esc(g.lv)}</span></summary><p style="font-size:15px">${esc(g.w)}</p><ul class="cases">${g.c.map(caseRow).join('')}</ul></details>`;
+document.getElementById('eg').innerHTML=G.map(grp).join('');
+document.getElementById('eg2').innerHTML=NEW.map(grp).join('');
+
+const cmd=(t,note,code)=>`<div class="cmd"><div class="hd"><span>${t} <em>${note}</em></span><button class="cp" type="button">Copy</button></div><pre><code>${esc(code)}</code></pre></div>`;
+const Q="-H 'Content-Type: application/json'";
+document.getElementById('cs').innerHTML=[
+ cmd('Setup','once per shell',`export BASE=https://buoyant-pebble-180.fly.dev   # or http://localhost:8080
+export TRADER=demo-trader`),
+ cmd('Readiness','GET /readyz',`curl -s "$BASE/readyz"
+# 200 when the store answers and the WebSocket is connected, else 503`),
+ cmd('Health','GET /healthz',`curl -s "$BASE/healthz"
+# {"status":"ok","uptime":…,"version":…,"stream_symbols":N,"stream_rules":N}`),
+ cmd('Symbol search','GET /symbols · ticker or name, best first',`curl -s "$BASE/symbols?q=aapl&limit=3"
+curl -s "$BASE/symbols?q=bitcoin&kind=crypto"
+# {"symbols":[{"symbol":"AAPL","name":"Apple Inc.","exchange":"NASDAQ","kind":"stock",…}],"loaded":true}`),
+ cmd('API description','GET /openapi.json',`curl -s "$BASE/openapi.json" | python3 -m json.tool | head -40`),
+ cmd('Create a stream rule','POST /users/{id}/rules · fires once on the next BTC/USD tick',`RULE_ID=$(curl -s -X POST "$BASE/users/$TRADER/rules" ${Q} -d '{
+  "name": "BTC above 1",
+  "symbols": ["BTC/USD"],
+  "condition": {"left": {"price": {}}, "op": "gt", "right": {"value": 1}}
+}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["rule_id"])')
+echo "$RULE_ID"   # 201 {"rule_id": "...", "rule": {...}}`),
+ cmd('Create a daily rule','price and RSI on 1day, nested all/any',`DAILY_ID=$(curl -s -X POST "$BASE/users/$TRADER/rules" ${Q} -d '{
+  "name": "AAPL dip with low RSI",
+  "symbols": ["AAPL", "MSFT"],
+  "condition": {"all": [
+    {"left": {"indicator": {"name": "rsi", "interval": "1day", "time_period": 14}}, "op": "lt", "right": {"value": 45}},
+    {"any": [
+      {"left": {"price": {}}, "op": "crosses_below", "right": {"indicator": {"name": "sma", "interval": "1day", "time_period": 20}}},
+      {"left": {"price": {}}, "op": "lt", "right": {"value": 200}}
+    ]}
+  ]}
+}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["rule_id"])')
+echo "$DAILY_ID"`),
+ cmd('Rejected rule','400 with a reason',`curl -s -X POST "$BASE/users/$TRADER/rules" ${Q} -d '{
+  "name": "bad interval", "symbols": ["EUR/USD"],
+  "condition": {"left": {"indicator": {"name": "rsi", "interval": "7min", "time_period": 14}}, "op": "lt", "right": {"value": 30}}
+}'
+# 400 {"error": "... interval ..."}`),
+ cmd('List rules','GET /users/{id}/rules',`curl -s "$BASE/users/$TRADER/rules" | python3 -m json.tool`),
+ cmd('Backtest','GET …/backtest?days=30 · spends Twelve Data credits',`curl -s "$BASE/users/$TRADER/rules/$DAILY_ID/backtest?days=30" | python3 -m json.tool
+# {"alerts": [{"symbol": "AAPL", "triggered_at": "2026-11-11", "values": {...}}]}`),
+ cmd('Alerts since','GET /users/{id}/alerts?since=',`curl -s "$BASE/users/$TRADER/alerts?since=2026-12-12T00:00:00Z" | python3 -m json.tool`),
+ cmd('Eval ticks, exact check','rule on a fresh EVAL: symbol, 4 ticks, expect 2 alerts',`export SYM="EVAL:DEMO$RANDOM"   # fresh symbol: EVAL state survives restarts and ticks must stay in order
+curl -s -X POST "$BASE/users/$TRADER/rules" ${Q} -d "{\\"name\\":\\"cross 100\\",\\"symbols\\":[\\"$SYM\\"],
+  \\"condition\\":{\\"left\\":{\\"price\\":{}},\\"op\\":\\"crosses_above\\",\\"right\\":{\\"value\\":100}}}"
+curl -s -X POST "$BASE/eval/ticks" ${Q} -d "{\\"ticks\\":[
+  {\\"symbol\\":\\"$SYM\\",\\"price\\":99.5, \\"timestamp\\":\\"2026-12-12T15:00:00.100Z\\"},
+  {\\"symbol\\":\\"$SYM\\",\\"price\\":100.5,\\"timestamp\\":\\"2026-12-12T15:00:00.400Z\\"},
+  {\\"symbol\\":\\"$SYM\\",\\"price\\":99.8, \\"timestamp\\":\\"2026-12-12T15:00:00.700Z\\"},
+  {\\"symbol\\":\\"$SYM\\",\\"price\\":100.2,\\"timestamp\\":\\"2026-12-12T15:00:01.000Z\\"}]}"
+# {"accepted":4}; then /alerts shows 2 alerts at .400Z and 01.000Z
+curl -s "$BASE/users/$TRADER/alerts?since=2026-12-12T00:00:00Z" | python3 -m json.tool`),
+ cmd('Eval ticks, rejected','out of order → 400, nothing applied',`curl -s -X POST "$BASE/eval/ticks" ${Q} -d "{\\"ticks\\":[
+  {\\"symbol\\":\\"$SYM\\",\\"price\\":101,\\"timestamp\\":\\"2026-12-12T15:00:05.000Z\\"},
+  {\\"symbol\\":\\"$SYM\\",\\"price\\":102,\\"timestamp\\":\\"2026-12-12T15:00:04.000Z\\"}]}"
+# 400 {"error": "ticks[1]: ... before the previous tick"}`),
+ cmd('Delete a rule','DELETE /users/{id}/rules/{rule_id}',`curl -s -X DELETE "$BASE/users/$TRADER/rules/$RULE_ID"
+# 200 {"deleted": "<rule_id>"}`),
+].join('');
+
+document.getElementById('r1').innerHTML=`<h3>Engine</h3>`+[
+ cmd('Run locally','from the engine repo',`export TWELVEDATA_API_KEY=...   # from your .env, never committed
+go run . serve                  # :8080, database in ./alertengine.db`),
+ cmd('Quality gates','what the judges run',`gofmt -l .
+go test -race ./...             # includes all public daily cases on captured candles
+golangci-lint run ./...`),
+ cmd('Scale tests','in-process, same Submit path as the WebSocket',`go run . loadtest --users 1000000 --symbols 5000 --rate 5000   # G-TARGET
+go run . loadtest --users 1000000 --hot-share 0.1                # hot symbol
+go run . loadtest --storm-users 100000                           # alert storm
+go run . seed --db x.db --rules 1000000 && DB_PATH=x.db go run . serve   # restart`),
+ cmd('Deploy','Fly.io',`fly launch --no-deploy --copy-config
+fly volumes create data --size 1
+fly secrets set TWELVEDATA_API_KEY=...
+fly deploy`),
+].join('');
+document.getElementById('r2').innerHTML=`<h3>Evals</h3>`+[
+ cmd('QA gates (stricter, ours)','from hackathon-backend; all gates must pass',`cd evals/qa && python3 run_qa.py --url "$BASE"
+cd evals/rust && cargo run --release -- --url "$BASE" --qa
+python3 run_qa.py --url http://localhost:8080 --only scale   # local engine only
+python3 evals/qa/profile_gate.py --engine-dir .             # G-CORES … G-RESTART`),
+ cmd('Python (organisers’ reference)','from hackathon-backend/evals',`cd evals
+python3 run_evals.py --url "$BASE"
+python3 run_evals.py --url "$BASE" --only daily,fundamentals   # validation | crud | daily | fundamentals | stream`),
+ cmd('Rust (timed, p50/p95/p99)','from hackathon-backend/evals/rust',`cd evals/rust
+cargo run --release -- --url "$BASE"
+cargo run --release -- --url "$BASE" --only ticks              # eval ticks checks
+cargo run --release -- --url "$BASE" --json-out report.json
+cargo test                                                     # tests of the suite itself`),
+ cmd('Restart check (level 3)','either suite; state files are interchangeable',`python3 run_evals.py --url "$BASE" --only stream --save-state state.json
+# kill -9 the engine, start it again, then right away:
+python3 run_evals.py --url "$BASE" --after-restart state.json`),
+].join('')+`<p class="note">Rust flags: <code>--stream-wait 60</code>, <code>--poll-ms 500</code>, <code>--tick-batches 20 --tick-batch-size 100</code>, <code>--user NAME</code>. Full list in <code>docs/EVALS.md</code>.</p>`;
+
+document.addEventListener('click',e=>{const b=e.target.closest('button.cp');if(!b)return;const t=b.closest('.cmd').querySelector('code').textContent;
+ navigator.clipboard.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400)},()=>{b.textContent='Select and copy';setTimeout(()=>b.textContent='Copy',1800)})});
+}
+// ---------- LLD: ER diagram ----------
+{
+const ents=[
+ {k:'user',x:20,y:30,w:200,t:'User',imp:1,key:'user_id',f:['string, 1–128 chars','no table: a key prefix']},
+ {k:'rule',x:300,y:30,w:300,t:'rules',key:'user_id \\0 rule_id',f:['rule_id   "r_" + 16 hex','user_id','name      ≤ 200 chars','symbols   [1..200]','condition raw JSON tree','created_at']},
+ {k:'alert',x:680,y:30,w:300,t:'alert_log',key:'seq (global, append-only)',f:['alert_id     "a_" + seq','user_id      (index: user → detected, seq)','rule_id, rule_name, symbol','triggered_at / detected_at','values       {operand: number}']},
+ {k:'state',x:300,y:330,w:300,t:'symbol_rule_state',key:'symbol \\0 rule_id',f:['value: 0x01','row exists only while active','written in the alert’s tx']},
+ {k:'sym',x:20,y:330,w:200,t:'Symbol',imp:1,key:'symbol',f:['"EUR/USD", "EVAL:A", …','no table: a key prefix']},
+ {k:'sstate',x:680,y:300,w:300,t:'symbol_state',key:'symbol',f:['last     last tick time','values   value slots by key','series.intervals[name]','  open candle, history','  (≤ 5 × longest period)','flushed every 1 s']},
+ {k:'dstate',x:300,y:540,w:300,t:'daily_state',key:'rule_id \\0 symbol',f:['{date, active}','last closed candle evaluated','saved with the alert, one tx']},
+ {k:'news',x:680,y:540,w:300,t:'news_seen',key:'rule_id \\0 symbol \\0 release_id',f:['one key per release accounted for','saved with the alert, one tx']},
+];
+const H=e=>40+20*(e.f.length+1);
+const box=e=>{const h=H(e);return `<g class="ent"><rect class="b" x="${e.x}" y="${e.y}" width="${e.w}" height="${h}" rx="10"${e.imp?' stroke-dasharray="5 4" style="fill:transparent"':''}/><rect class="h" x="${e.x}" y="${e.y}" width="${e.w}" height="30" rx="10"${e.imp?' style="fill:transparent"':''}/><text x="${e.x+12}" y="${e.y+20}" style="font-size:14px;font-weight:600">${esc(e.t)}</text><text class="k" x="${e.x+12}" y="${e.y+50}">key: ${esc(e.key)}</text>${e.f.map((f,i)=>`<text class="f" x="${e.x+12}" y="${e.y+70+i*20}" xml:space="preserve">${esc(f)}</text>`).join('')}</g>`};
+const rel=(d,a,b,ax,ay,bx,by,l,lx,ly)=>`<path class="rl" d="${d}"/><text class="card" x="${ax}" y="${ay}">${a}</text><text class="card" x="${bx}" y="${by}">${b}</text><text class="fy" x="${lx}" y="${ly}">${l}</text>`;
+document.getElementById('erd').innerHTML=
+ rel('M220 70H300','1','N',226,64,286,64,'owns',245,86)+
+ rel('M120 30V12H830V30','1','N',126,26,836,26,'alerts indexed by user (memory)',380,26)+
+ rel('M600 90H680','1','N',606,84,666,84,'fired',625,106)+
+ rel('M450 210V330','1','0..N',456,226,456,322,'one row per symbol, while active',460,280)+
+ rel('M220 380H300','1','N',226,374,286,374,'per symbol',236,396)+
+ rel('M120 430V505H830V480','1','1',126,446,836,496,'market state',440,499)+
+ rel('M160 330V260H360V210','N','M',166,322,366,226,'rule.symbols[]',190,254)+
+ rel('M600 160H640V600H602','1','0..N',606,154,606,594,'daily rules',646,560)+
+ rel('M640 640H680','','0..N',0,0,654,634,'news rules',642,662)+
+ ents.map(box).join('');
+// ---------- LLD: routes ----------
+const R=[
+ ['GET /healthz','health.Controller (liveness)','200 {status, uptime, version, stream_symbols, stream_rules}','—'],
+ ['GET /readyz','health.Controller (readiness)','200 when store answers and WebSocket is connected; shows last_tick_age_seconds','503 with which dependency is down'],
+ ['GET /openapi.json','docs.Register (embedded spec)','200 OpenAPI JSON','—'],
+ ['GET /  and  /ui/*','web.Register (embedded trader UI)','200 HTML, assets','—'],
+ ['POST /users/:user_id/rules','rule.Controller.create → Service.Create → repo.Save → listeners','201 {rule_id, rule}','400 bad user_id, body > 64 KiB, bad JSON, name > 200, symbols empty / > 200 / invalid, condition invalid, bad output, stream interval mixed with 1day or field, too many rules for the user'],
+ ['GET /users/:user_id/rules','list → Service.List → prefix scan','200 {rules: [...]}','400 bad user_id'],
+ ['GET /users/:user_id/rules/:rule_id','get → Service.Get','200 rule','404'],
+ ['DELETE /users/:user_id/rules/:rule_id','delete → Service.Delete → RuleDeleted','200 {deleted: rule_id}','404'],
+ ['GET /symbols?q=&kind=&limit=','symbol.Controller.search → Catalog.Search (in-memory snapshot)','200 {symbols: [{symbol, name, exchange, type, kind, country, currency}], loaded}; empty q gives popular symbols','400 q > 64 bytes, kind not stock / forex / crypto, limit not 1–50'],
+ ['GET /users/:user_id/alerts?since=','alert.Controller.list → per-user index (binary search on detected_at) → log reads','200 {alerts}, oldest first, ≤ 10,000','400 since not RFC 3339 / unix s / ms'],
+ ['GET /users/:user_id/rules/:rule_id/backtest?days=30','daily.Controller → daily.Service.Backtest','200 {alerts: [{symbol, triggered_at: date, values}]}','400 days not 1–1000, intraday rule, or EVAL: symbol; 404; 502 "market data unavailable"'],
+ ['POST /eval/ticks','stream.Controller.ticks → IngestBatch','200 {accepted: N}','400 bad tick or out of order (nothing applied); no auth'],
+ [':9091 GET /metrics','obs admin listener (private port)','Prometheus text','—'],
+ [':9091 /debug/pprof/','only with PPROF_ENABLED=true','Go profiles','—'],
+ ['any other','httpx.NotFound','—','404 {"error": "no such endpoint, see GET /openapi.json"}'],
+];
+document.getElementById('rt').innerHTML=R.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+// ---------- Flows: flowcharts ----------
+const W=560,cx=160,bw=250,bh=40,gap=24;
+function chart(steps){
+ let y=12,out='';
+ steps.forEach((s,i)=>{
+  const lines=s.t.split('\n'),h=bh+(lines.length-1)*14,cls=s.k==='s'?'fn s':s.k==='ok'?'fn ok':'fn';
+  if(s.k==='d'){
+   out+=`<g class="fn"><polygon points="${cx},${y} ${cx+bw/2},${y+h/2+4} ${cx},${y+h+8} ${cx-bw/2},${y+h/2+4}"/>${lines.map((l,j)=>`<text x="${cx}" y="${y+h/2+8-(lines.length-1)*7+j*14}" text-anchor="middle">${esc(l)}</text>`).join('')}</g>`;
+   const my=y+h/2+4;
+   out+=`<path class="fa" d="M${cx+bw/2} ${my}H${cx+bw/2+40}" marker-end="url(#fa)"/><text class="fy" x="${cx+bw/2+6}" y="${my-5}">${esc(s.n||'no')}</text>`;
+   const el=s.e.split('\n'),eh=bh+(el.length-1)*14;
+   out+=`<g class="fn e"><rect x="${cx+bw/2+42}" y="${my-eh/2}" width="${W-cx-bw/2-50}" height="${eh}" rx="8"/>${el.map((l,j)=>`<text x="${cx+bw/2+52}" y="${my-eh/2+24+j*14-(el.length-1)*0}">${esc(l)}</text>`).join('')}</g>`;
+   y+=h+8;
+   if(i<steps.length-1){out+=`<path class="fa" d="M${cx} ${y}V${y+gap-2}" marker-end="url(#fa)"/><text class="fy" x="${cx+6}" y="${y+15}">${esc(s.y||'yes')}</text>`;y+=gap}
+  }else{
+   out+=`<g class="${cls}"><rect x="${cx-bw/2}" y="${y}" width="${bw}" height="${h}" rx="${s.k==='s'||s.k==='ok'?20:8}"/>${lines.map((l,j)=>`<text x="${cx}" y="${y+25+j*14-(lines.length-1)*0}" text-anchor="middle">${esc(l)}</text>`).join('')}</g>`;
+   y+=h;
+   if(i<steps.length-1){out+=`<path class="fa" d="M${cx} ${y}V${y+gap-2}" marker-end="url(#fa)"/>`;y+=gap}
+  }
+ });
+ return `<svg viewBox="0 0 ${W} ${y+12}" role="img"><defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8f7aa8"/></marker></defs>${out}</svg>`;
+}
+const F=[
+ {t:'Create a rule',c:'Every rejection says exactly what to fix. The stream sees the rule before the 201 is sent.',s:[
+  {k:'s',t:'POST /users/{id}/rules'},
+  {k:'d',t:'user_id 1–128 chars,\nbody ≤ 64 KiB, JSON?',e:'400 with the reason'},
+  {k:'d',t:'symbols 1–200, valid?\nunder the per-user cap?',e:'400 symbols[i]: … / cap'},
+  {k:'d',t:'condition parses?\n(ops, operands, outputs)',e:'400 path + allowed values'},
+  {k:'d',t:'not stream interval\nmixed with 1day/field?',e:'400 split into two rules'},
+  {t:'save to rules bucket'},
+  {t:'listeners: stream compiles program,\ndaily / news workers schedule'},
+  {k:'ok',t:'201 {rule_id, rule}'}]},
+ {t:'Live tick to alert',c:'Shard workers never wait on the disk: one committer saves every queued write in one transaction.',s:[
+  {k:'s',t:'WebSocket price event'},
+  {k:'d',t:'event minute ≥ newest\nminute seen?',n:'older',e:'correct that closed candle;\nno rule check'},
+  {t:'stamp arrival time; Submit → shard'},
+  {k:'d',t:'symbol has rules?',e:'drop'},
+  {t:'apply: candles → slots,\nindex visit, run programs'},
+  {k:'d',t:'any rule flipped?',e:'mark dirty;\nflusher saves within 1 s'},
+  {t:'enqueue write → committer\n(≤ 1,024 per tx)'},
+  {k:'ok',t:'alert readable via /alerts'}]},
+ {t:'Eval ticks batch',c:'All or nothing: validation happens before any tick is applied, and the 200 is sent only after the commit.',s:[
+  {k:'s',t:'POST /eval/ticks'},
+  {k:'d',t:'body ≤ 8 MiB, JSON,\nprice + timestamp each?',e:'400 ticks[i]: …'},
+  {k:'d',t:'price > 0, finite; real\nsymbol not > 1 min ahead?',e:'400 ticks[i]: …'},
+  {t:'lock batch symbols in sorted order'},
+  {k:'d',t:'timestamps in order\n(vs saved and in batch)?',e:'400, nothing applied'},
+  {t:'apply each tick (same as live)'},
+  {k:'d',t:'commit succeeded?',e:'put changed flags back;\nreturn error, retry works'},
+  {k:'ok',t:'200 {accepted: N}'}]},
+ {t:'Restart after kill -9',c:'Nothing in memory is trusted: everything is rebuilt from bbolt. 1M rules serve in 2 to 9 s; the feed is back within the 5 s backoff cap.',s:[
+  {k:'s',t:'process starts'},
+  {t:'open bbolt (last committed tx)'},
+  {t:'preload every active flag (one scan)'},
+  {t:'load rules in parallel → compile'},
+  {t:'restore symbol_state: last tick, candles'},
+  {t:'start workers, committer, flusher'},
+  {k:'d',t:'WebSocket connects?',n:'fail',e:'retry, backoff 1 s → 5 s'},
+  {k:'ok',t:'/readyz 200; alerts resume,\nno repeats'}]},
+ {t:'Backtest',c:'Same evaluator as the stream, on closed daily candles from the API, starting in the state of the day before the window, as a running rule would be.',s:[
+  {k:'s',t:'GET …/backtest?days=N'},
+  {k:'d',t:'rule exists for user?',e:'404'},
+  {k:'d',t:'1 ≤ N ≤ 1000, no intraday\nindicator, no EVAL: symbol?',e:'400'},
+  {t:'per symbol in parallel:\ntime_series 1day'},
+  {t:'drop open candle; fetch\nindicators and fields'},
+  {k:'d',t:'all symbols fetched?',e:'502 "market data\nunavailable" (no key)'},
+  {t:'day by day: false → true fires'},
+  {k:'ok',t:'200 {alerts: [{symbol, date}]}'}]},
+ {t:'Twelve Data REST call',c:'One limiter and one cache for the whole engine.',s:[
+  {k:'s',t:'backtest, warm-up, daily or news'},
+  {k:'d',t:'not in cache\n(until next close)?',e:'return cached body'},
+  {k:'d',t:'not already in flight?',e:'share that call\n(singleflight)'},
+  {t:'Acquire 1 credit: background ≤ 500,\ninteractive ≤ 610 this minute'},
+  {k:'d',t:'API answered\nwithout 429?',e:'mark minute spent,\nwait next minute, retry'},
+  {k:'ok',t:'cache + return'}]},
+];
+document.getElementById('fls').innerHTML=F.map(f=>`<figure><h3 style="margin:2px 0 8px">${esc(f.t)}</h3>${chart(f.s)}<figcaption>${esc(f.c)}</figcaption></figure>`).join('');
+// ---------- Flows: edge cases ----------
+const EC=[
+ ['First tick of a symbol','No previous value, so crosses_* is false; every indexed rule is visited once.','apply, ruleSet.visit'],
+ ['Rule added while price is already past a gt threshold','Goes to pending, visited on the next tick, fires once. A crosses_* rule waits for a real crossing.','index.go pending'],
+ ['WebSocket event for an older minute','Treated as a correction: updates that closed candle and its indicators, evaluates no rule, keeps the latest price.','series.correct'],
+ ['An interval with no ticks','Makes no candle, for real and EVAL: symbols, as the API does; real symbols re-fetch a gap from /time_series.','series.markGap'],
+ ['Indicator not warm yet (EVAL: has no warm-up)','No value, so every comparison with it is false until enough candles close.','program resolve (NaN)'],
+ ['Indicator crossing inside all with a price condition','True only on the tick that closes the candle; if the price side turns true one tick later, nothing fires (FAQ).','QA Q-FAQ-CROSS-01'],
+ ['Two ticks with the same timestamp','Applied in arrival order; each crossing counts.','IngestBatch, QA Q-ORD-03'],
+ ['Eval tick out of order, in a batch or vs saved state','400 with index and both timestamps; no tick of the batch is applied.','IngestBatch'],
+ ['Eval tick for a real symbol dated far ahead','Rejected with 400 when more than a minute ahead of now, so nobody can freeze a live symbol with a future timestamp. EVAL: symbols still run on tick time.','IngestBatch'],
+ ['Store write fails during an eval batch or live commit','The changed rule flags are put back, so the next matching tick fires: no alert is lost, and a retried batch works.','IngestBatch, commit.go'],
+ ['Network error from Twelve Data during a backtest','The key goes in the Authorization header, never the URL, and no provider error text reaches a response: the client sees a fixed "market data unavailable".','twelvedata/client.go, daily/data.go'],
+ ['First tick after restart on a symbol with 200k rules','Pending rules are merged into the index in one sorted pass (linear), not inserted one by one.','index.go'],
+ ['Two eval batches on overlapping symbols at once','Symbols locked in sorted order, so no deadlock.','IngestBatch'],
+ ['Rule deleted','Tombstone in the rule set; compacted when tombstones outnumber live rules; its flag is deleted.','index.go remove/compact'],
+ ['Live symbol loses all its rules','State dropped and the feed unsubscribes it. EVAL: state is kept so tick order survives.','RuleDeleted'],
+ ['bbands or macd without output','Uses the first line (upper_band, macd); an unknown output is a 400 listing the lines.','rule/operand.go'],
+ ['Rule mixes 5min indicator with 1day or field','400: split it into a stream rule and a daily rule. price mixes with either.','rule.Parse'],
+ ['Field path missing (ETF earnings)','Comparison is false; no alert, no error.','daily/data.go'],
+ ['Crash with writes still queued','Those alerts and flags are lost together, so the rule is inactive on restart and fires on the next tick that meets it: never a duplicate.','commit.go'],
+ ['Alert storm: 100k rules cross on one tick','Written in batches of ≤ 1,024 per tx in key order; 100,000 alerts exactly once, p99 8 ms (G-STORM).','commit.go'],
+ ['WebSocket silent for 30 s or dropped','Reconnect with backoff 1 s to 5 s, resubscribe in chunks; ws_reconnects_total counts it.','Feed.Run'],
+ ['Twelve Data 429','Minute marked spent; callers wait for the next :00; rate_limited counter and a log line with credits used.','Limiter'],
+ ['Full shard queue','Submit blocks and the feed slows; shard_queue_depth near 1,024 shows it.','StartWorkers'],
+ ['More than 10,000 alerts for a user','Capped per response; page with a later since (the key seeks to it).','alert.Repository'],
+ ['Panic in a handler','Recovered to JSON 500, logged with request_id.','httpx.Recovery'],
+];
+document.getElementById('ec').innerHTML=EC.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td><code>${esc(r[2])}</code></td></tr>`).join('');
+{
+const DS=[
+ ['Symbol table','256 parts, each map[string]*symbolState + its own RWMutex on its own cache line; part = hash(symbol)','O(1) per tick; ticks on different symbols almost never share a lock','one global map lock bounced a cache line between cores; parts remove that without lock-free complexity. Go 1.26 maps are Swiss tables: collisions add probes, never a wrong match'],
+ ['Per-symbol isolation','one Mutex per symbol; symbol pinned to one shard','uncontended in practice','order per symbol for free; an actor per symbol would cost a goroutine + channel each'],
+ ['Tick routing','hash(symbol) % 64 → buffered chan (1,024)','O(1)','keeps per-symbol order; bounded queue gives backpressure; per-shard counters padded to a cache line'],
+ ['Threshold index','bounds []float64 sorted; sort.Search + walk [p0, p1]','visit O(log R + k)','searching a plain float slice touches no rule memory; delete leaves a tombstone, compaction when tombstones > live'],
+ ['Rule layout','hot []hotRule (flag, program offset) + one arena of all programs + cold []*Rule only for firing','contiguous per symbol','at millions of rules a pointer per rule cost a cache miss per rule per tick; the arena fixed G-SYMBOLS on the tick path (x0.76 → x0.96)'],
+ ['Condition evaluation','tree compiled to a flat preorder program; operands are slot indexes','O(instructions), no hashing, no pointer chasing','the tree hashed an operand key per lookup; the tree is kept only to record values on the rare firing tick'],
+ ['Tick values','Values []float64 by slot; slots map[key]int built when rules are added; NaN = unknown','O(1) array index','map[string]float64 per tick was the top cost in pprof'],
+ ['Candles','open candle + history capped at 5 × the longest period','O(1) per tick','enough for recursive indicators to converge to the API, fixed memory'],
+ ['Indicators','incremental SMA ring, EMA, Wilder RSI, MACD (TA-Lib aligned), BBands, ROC; output picks a line','O(1) per close','recomputing would be O(n) per close; definitions match Twelve Data within 0.0002%'],
+ ['Writes','group committer: queue 4,096, ≤ 1,024 writes per bbolt tx, key-ordered bursts','one fsync per batch','bbolt has one writer; letting 64 shards each commit serialised them on fsync (G-CORES failed before, passes after)'],
+ ['Storage','bbolt B+tree; keys "prefix\\0…"','point O(log N); prefix seek O(log N + k)','embedded, ACID, one file, zero ops; one tx for alert + flag is the exactly-once guarantee'],
+ ['Alert writes','alert_log keyed by a global sequence, FillPercent 1.0: every insert appends','O(1) amortised page writes','random (user, time) keys cost ~10x an append in bbolt and grew with the tree: that was the G-SYMBOLS loss (x0.50 → x0.77 on Linux)'],
+ ['Alert reads','per-user in-memory slice of (detected_at, seq), 16 B per alert; sort.Search to since, then point reads','O(log U + new alerts)','rebuilt at startup from fixed record headers without decoding JSON'],
+ ['Symbol search','immutable snapshot: keys sorted upper-case, names lower-case; atomic swap on daily refresh','ticker: binary search, µs; name: one scan of ~157k, about 5 ms','searches never lock; ranks exact > ticker prefix > name prefix > contains, USD and US listings first'],
+ ['Symbol spelling','Catalog.Canonical: catalog spelling, else upper-case; EVAL: kept as sent','O(log n)','eur/usd and EUR/USD are one symbol on rule create, /eval/ticks and rule load (gate K-EVAL-CASE)'],
+ ['REST cache','map + mutex, expiry at the next market close; sweep every 1,024 writes','O(1) get','calendar expiry is what makes credits scale with instruments, not users'],
+ ['Duplicate calls','x/sync/singleflight keyed by priority + request','one in-flight call per key','standard; priority in the key so interactive never waits behind background'],
+ ['Rate limit','fixed window per wall-clock minute + background reserve','O(1) per credit','matches the provider’s own accounting (see the limiter section)'],
+ ['Startup','one scan for active flags, rules loaded and compiled in parallel','1M rules serving in 2–9 s','inside level 3’s 30 s with room'],
+ ['Metrics','Prometheus client; two atomic adds + one lock-free histogram observe per tick; gauges read on scrape','≈ 0 on the hot path','load test showed the same throughput with and without it'],
+];
+document.getElementById('dsat').innerHTML=DS.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+const LB=[
+ ['Rate limiting','custom fixed window + reserve','golang.org/x/time/rate','keep custom as the hard cap (matches the provider); rate only as an optional pacer'],
+ ['Deduplicating calls','golang.org/x/sync/singleflight','—','standard tool'],
+ ['Metrics','prometheus/client_golang','expvar','Prometheus: Fly scrapes it natively'],
+ ['Profiling','net/http/pprof on the admin port, opt-in','—','standard'],
+ ['Goroutine lifecycle','sync.WaitGroup joins workers and committer on shutdown','x/sync/errgroup','warm-ups now joined on shutdown too'],
+ ['Worker pools','hand-rolled channel pools (daily, news)','errgroup.SetLimit','either is fine'],
+ ['Cache','custom map with calendar expiry','golang-lru/expirable, ristretto','custom: off-the-shelf TTLs cannot express “until the next close”'],
+ ['WebSocket','github.com/coder/websocket','gorilla/websocket','maintained, context-aware'],
+ ['Storage','go.etcd.io/bbolt','Pebble, Badger, SQLite','bbolt fits one node; alerts now append-only'],
+ ['Sorted index','sort.Search on []float64','google/btree','flat slice is faster to search; tombstones avoid O(n) deletes'],
+ ['Logging','log/slog JSON with request_id','zap, zerolog','stdlib'],
+ ['Time zones','time + embedded time/tzdata','—','correct on distroless'],
+ ['HTTP','gin.New() + explicit middleware','net/http ServeMux','gin, as the brief asks'],
+];
+document.getElementById('libt').innerHTML=LB.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td><code>${esc(r[1])}</code></td><td><code>${esc(r[2])}</code></td><td>${esc(r[3])}</td></tr>`).join('');
+const GP=[
+ ['done','Global symbol-map lock on every tick','256-part symbol table'],
+ ['done','Per-shard bbolt commits serialised on fsync (G-CORES failed)','group committer, ≤ 1,024 writes per tx'],
+ ['done','map[string]float64 snapshot, tree evaluation with key hashing','slot arrays + compiled flat programs'],
+ ['done','Pointer per rule: a cache miss per rule per tick','per-symbol contiguous arena with tombstones'],
+ ['done','/alerts scanned all of a user’s alerts','in-memory per-user index over the append-only alert_log'],
+ ['done','Traders had to know exact tickers; eur/usd and EUR/USD were two symbols','symbol catalog (~157k instruments, 3 credits a day), GET /symbols, UI picker, one spelling on create, ticks and load'],
+ ['done','No metrics, uptime, WS health, credits','/healthz, /readyz, Prometheus on :9091, stats line, pprof'],
+ ['done','No hot-symbol, storm or restart proof','loadtest --hot-share, --storm-users, seed command; gates pass'],
+ ['done','API key could leak in errors (review P0)','key in the Authorization header; provider error text never reaches a response'],
+ ['done','First tick after restart O(n²) on huge symbols (review P0)','one sorted merge pass (linear)'],
+ ['done','Store failure could lose an alert (review P0)','changed flags put back on a failed save; next matching tick fires'],
+ ['done','Public /eval/ticks could freeze real symbols (review P0)','real-symbol ticks more than a minute ahead are rejected'],
+ ['open','G-SYMBOLS with writes: append-only alert_log took it from x0.50 to x0.77 on Linux (passes x0.75), but the Mac still measures x0.69 (engine x0.65): below the bar there','next lever: put active-flag changes in the same log'],
+ ['done','Warm-ups not joined; singleflight shared the first caller’s context (review P1)','warm-ups joined on shutdown; shared calls run on a detached context'],
+ ['open','Background credits can burst at :00; no clock-skew margin','optional x/time/rate pacer; budget ~600'],
+ ['open','One bbolt writer per node','shard symbols across nodes by consistent hashing (README plan)'],
+];
+document.getElementById('gapt').innerHTML=GP.map((r,i)=>`<tr><td>${i+1}</td><td><span class="pill ${r[0]==='done'?'p-ok':r[0]==='open'?'p-q':'p-warn'}">${esc(r[0])}</span></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+}
+
+// ---------- tabs ----------
+const views=[...document.querySelectorAll('.view')];
+function route(){
+ const id=location.hash.slice(1)||'hld',el=document.getElementById(id);
+ const v=(el&&el.closest('.view'))||document.getElementById('hld');
+ views.forEach(x=>x.classList.toggle('on',x===v));
+ document.querySelectorAll('.tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v.id));
+ if(el&&el!==v)el.scrollIntoView();else window.scrollTo(0,0);
+}
+addEventListener('hashchange',route);route();
+}
+</script>
+</body></html>

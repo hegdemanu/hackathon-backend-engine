@@ -1,0 +1,7 @@
+# Read-only targets, cycled round robin by `vegeta attack`.
+# {{BASE_URL}} and {{USER}} are filled in by run.sh.
+GET {{BASE_URL}}/healthz
+
+GET {{BASE_URL}}/users/{{USER}}/rules
+
+GET {{BASE_URL}}/users/{{USER}}/alerts
