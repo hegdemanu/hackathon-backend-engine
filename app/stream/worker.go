@@ -30,6 +30,9 @@ const (
 	stableAfter    = time.Minute     // a session this long resets the backoff
 	readLimitBytes = 1 << 20
 	messageBuffer  = 1024
+	// symbolsPerMessage keeps subscribe messages small when a restart
+	// resubscribes the whole market at once.
+	symbolsPerMessage = 100
 )
 
 // Feed streams prices from the Twelve Data WebSocket into the service and
@@ -186,14 +189,20 @@ func liveTick(m wsMessage, received time.Time) Tick {
 }
 
 func (f *Feed) send(ctx context.Context, conn *websocket.Conn, action string, symbols []string) error {
-	if len(symbols) == 0 {
-		return nil
+	for start := 0; start < len(symbols); start += symbolsPerMessage {
+		chunk := symbols[start:min(start+symbolsPerMessage, len(symbols))]
+		msg, err := json.Marshal(map[string]any{
+			"action": action,
+			"params": map[string]string{"symbols": strings.Join(chunk, ",")},
+		})
+		if err != nil {
+			return err
+		}
+		if err := conn.Write(ctx, websocket.MessageText, msg); err != nil {
+			return err
+		}
 	}
-	msg, _ := json.Marshal(map[string]any{
-		"action": action,
-		"params": map[string]string{"symbols": strings.Join(symbols, ",")},
-	})
-	return conn.Write(ctx, websocket.MessageText, msg)
+	return nil
 }
 
 // RunFlusher saves symbol market state every interval until ctx ends.

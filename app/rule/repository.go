@@ -63,6 +63,20 @@ func (r *Repository) ListByUser(userID string) ([]*Rule, error) {
 	return out, err
 }
 
+// CountByUser returns how many rules a user has.
+func (r *Repository) CountByUser(userID string) (int, error) {
+	prefix := []byte(userID + "\x00")
+	n := 0
+	err := r.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket([]byte(Bucket)).Cursor()
+		for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
 // Get returns one rule, or nil when it does not exist.
 func (r *Repository) Get(userID, ruleID string) (*Rule, error) {
 	var out *Rule

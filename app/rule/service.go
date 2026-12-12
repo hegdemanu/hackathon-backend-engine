@@ -15,9 +15,11 @@ import (
 
 // Limits on a single rule.
 const (
-	maxSymbols  = 200
-	maxNameLen  = 200
-	maxBodySize = 64 << 10
+	maxSymbols = 200
+	// maxRulesPerUser keeps one user from growing the index without bound.
+	maxRulesPerUser = 1000
+	maxNameLen      = 200
+	maxBodySize     = 64 << 10
 )
 
 // Listener is told about rule changes, so the stream can index them.
@@ -131,6 +133,13 @@ func (s *Service) Create(userID string, body io.Reader) (*Rule, error) {
 	r, err := Parse(userID, body)
 	if err != nil {
 		return nil, err
+	}
+	existing, err := s.repo.CountByUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	if existing >= maxRulesPerUser {
+		return nil, apperr.Invalid("user %q already has %d rules, the maximum; delete some first", userID, existing)
 	}
 	r.ID = newID()
 	r.CreatedAt = time.Now().UTC()
