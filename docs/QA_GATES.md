@@ -37,7 +37,7 @@ Regenerate with `python3 evals/qa/gen_cases.py` (same seed, same file).
 
 ## The gates
 
-### Correctness: `ticks` (78 cases, 869 exact alerts)
+### Correctness: `ticks` (81 cases, 888 exact alerts)
 
 A case passes only if all of these hold:
 
@@ -49,15 +49,25 @@ A case passes only if all of these hold:
   must equal the firing tick's timestamp to the millisecond
 - every alert has all six fields, unique `alert_id`, and `detected_at >= triggered_at`
 
-### Correctness: `validation` (32 cases)
+Multi-line indicators (the brief's `output`): Q-OUT-01 pins that `bbands` without `output` fires
+exactly like `output: upper_band`; Q-OUT-02 that `middle_band` fires exactly like `sma` of the same
+period and `lower_band` is honoured; Q-OUT-03 that `macd` without `output` is the `macd` line and
+`macd_hist` crossing 0 fires exactly like `macd` crossing `macd_signal`. The reference evaluator
+computes bands with both population and sample deviation and MACD with both EMA seedings, and a
+case is kept only if every variant gives the same alerts.
+
+### Correctness: `validation` (41 cases)
 
 Bad rules (unknown indicator, missing interval, unsupported interval, zero, negative or string
 `time_period`, string constant, missing `op` or `left`, empty condition, empty `all`/`any`, an
 invalid leaf four levels deep, malformed `symbols`, two operand kinds in one operand, `all` and
 `any` in one node, a condition that is an array, `GT` instead of `gt`, empty `field` path,
-non-JSON, a JSON array, truncated JSON, empty body) must return `400` with **exactly**
+non-JSON, a JSON array, truncated JSON, empty body, `macd` output `macd_line` on `1day` and on
+`5min`, a `bbands` output that is not a band, `ema 1h` mixed with `sma 1day`, a stream indicator
+mixed with a `field`) must return `400` with **exactly**
 `{"error": "<reason>"}`. Good rules (depth-5 nesting, every operator, every stream indicator on
-1min/5min/1h, `macd`, `bbands`, daily rules, `field` operands) must return `201` with a string
+1min/5min/1h, `macd`, `bbands`, `macd_signal` on `1day`, `lower_band` on `5min`, `price` mixed
+with a `1day` or a `1h` indicator, daily rules, `field` operands) must return `201` with a string
 `rule_id`.
 
 ### Contract: `contract`
@@ -71,6 +81,8 @@ non-JSON, a JSON array, truncated JSON, empty body) must return `400` with **exa
 | K-DEL-OTHER, K-DEL-404, K-BT-404 | another user cannot delete your rule (404, rule kept); unknown rules give 404 |
 | K-TICK-* | malformed eval ticks (not JSON, string price, no price, bad timestamp, no symbol) give `400 {"error"}` |
 | K-OPENAPI | an OpenAPI document is served, for AI agents |
+| K-OUTPUT-DAILY | backtest on AAPL of `price crosses_above sma(1day, 3)` and `bbands(1day) > 0`: without `output` the alerts (dates and values) equal those with `output: upper_band`, and there is at least one |
+| K-OUTPUT-HONOURED | the same rule with `output: middle_band` reports different band values: `output` is not ignored |
 
 ### Latency: `latency`
 
@@ -138,6 +150,24 @@ pass. **G-TARGET fails**: with 1,000,000 rules and ticks offered at 5,000/s, p99
 44 s (p50 29 s) because the snapshot sustains only about 3,000 ticks/s on 4 cores, so the queue
 grows without bound. Memory is fine at 920 bytes per rule. G-HOT, G-STORM and G-RESTART wait on
 the engine hooks listed above. macOS `F_FULLFSYNC` is much slower than Linux `fdatasync`, so judge the fix on Linux too.
+
+### Rerun on the `engine` branch (Dec 12, 11:20 to 11:45 UTC)
+
+Live engine (17d0822, with the brief's `output` rules), Python and Rust agree: validation 41/41,
+contract 21/21, ticks 81/81.
+
+`profile_gate.py` on the Mac, engine at d89f721 with group commit and the hooks, cores 1/2/4:
+
+| Gate | Result |
+| --- | --- |
+| G-CORES | pass: 174.8k, 249.6k, 538.5k ticks/s (x3.08, 77%) |
+| G-SYMBOLS | **fail**: 538k to 253k ticks/s at 4x users on 4x symbols (x0.47). Same with `GOMAXPROCS=1`, `GOGC=off` and 4x longer runs; pprof put the growth in per-rule string-keyed map lookups (`MapSnapshot.Value`, `resolvePair`). Sent to the engine as a design bug |
+| G-MEMORY | pass: 957 to 958 bytes per rule |
+| G-TARGET | pass: p99 52 ms, 937 bytes per rule |
+| G-HOT | pass: p99 61 ms |
+| G-STORM | pass: 100,000 alerts exactly once, p99 5.6 ms |
+| G-RESTART | pass: serving with 1,000,000 rules after 2.3 s |
+| G-PROFILE | pass: hottest engine function 7.5%, lock waiting 3.9% |
 
 ## Real-world failure modes behind the cases
 

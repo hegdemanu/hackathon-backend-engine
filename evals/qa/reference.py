@@ -114,6 +114,76 @@ class ROC:
 
 INDICATORS = {"sma": SMA, "ema": EMA, "rsi": RSI, "roc": ROC}
 
+BBANDS_PERIOD = 20
+BBANDS_DEVIATIONS = 2
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9
+
+
+class BBANDS:
+    """Bollinger bands on an SMA, 2 standard deviations wide.
+    a: population deviation. b: sample deviation."""
+
+    LINES = ("upper_band", "middle_band", "lower_band")
+
+    def __init__(self, n, variant, output):
+        self.n, self.variant, self.output = n, variant, output
+        self.window = deque(maxlen=n)
+
+    def update(self, close):
+        self.window.append(close)
+
+    def value(self):
+        if len(self.window) < self.n:
+            return None
+        mean = sum(self.window) / self.n
+        dof = self.n if self.variant == "a" else self.n - 1
+        width = BBANDS_DEVIATIONS * (sum((x - mean) ** 2 for x in self.window) / dof) ** 0.5
+        return {"upper_band": mean + width, "middle_band": mean, "lower_band": mean - width}[self.output]
+
+
+class MACD:
+    """EMA(12) - EMA(26), its EMA(9) signal and their difference; the EMAs use the variant's seeding."""
+
+    LINES = ("macd", "macd_signal", "macd_hist")
+
+    def __init__(self, n, variant, output):
+        self.output, self.variant = output, variant
+        self.fast, self.slow = EMA(MACD_FAST, variant), EMA(MACD_SLOW, variant)
+        self.signal = EMA(MACD_SIGNAL, variant)
+        self.line = None
+
+    def update(self, close):
+        self.fast.update(close)
+        self.slow.update(close)
+        if self.slow.value() is not None:
+            self.line = self.fast.value() - self.slow.value()
+            self.signal.update(self.line)
+
+    def value(self):
+        sig = self.signal.value()
+        if self.line is None or sig is None:
+            return None
+        return {"macd": self.line, "macd_signal": sig, "macd_hist": self.line - sig}[self.output]
+
+
+MULTI_LINE = {"bbands": BBANDS, "macd": MACD}
+DEFAULT_PERIODS = {"bbands": BBANDS_PERIOD}
+DEFAULT_PERIOD = 14
+
+
+def output_of(spec):
+    """The line a spec reads: its output, else the first line, as the brief says."""
+    cls = MULTI_LINE.get(spec["name"])
+    return spec.get("output") or (cls.LINES[0] if cls else None)
+
+
+def make_indicator(spec, variant):
+    name = spec["name"]
+    period = spec.get("time_period", DEFAULT_PERIODS.get(name, DEFAULT_PERIOD))
+    if name in MULTI_LINE:
+        return MULTI_LINE[name](period, variant, output_of(spec))
+    return INDICATORS[name](period, variant)
+
 
 # ---------- candles and per-symbol state ----------
 
@@ -138,7 +208,7 @@ class Series:
 
 
 def indicator_key(spec):
-    return (spec["name"], spec["interval"], spec.get("time_period"))
+    return (spec["name"], spec["interval"], spec.get("time_period"), output_of(spec))
 
 
 def walk_operands(cond):
@@ -171,7 +241,7 @@ class Engine:
                 spec = op.get("indicator")
                 if spec:
                     series = st.series.setdefault(spec["interval"], Series(INTERVALS[spec["interval"]]))
-                    series.add(indicator_key(spec), INDICATORS[spec["name"]](spec.get("time_period", 14), self.variant))
+                    series.add(indicator_key(spec), make_indicator(spec, self.variant))
 
     def delete_rule(self, key):
         self.rules.pop(key, None)

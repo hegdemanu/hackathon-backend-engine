@@ -30,6 +30,17 @@ const UNKNOWN_RULE: &str = "r_does_not_exist";
 /// Lets the second batch's alerts get a strictly later detected_at than the mid point.
 const SINCE_GAP: Duration = Duration::from_millis(10);
 const PREVIEW_CHARS: usize = 60;
+const DAILY_SYMBOL: &str = "AAPL";
+const BACKTEST_DAYS: u32 = 30;
+const BBANDS_DAILY_PERIOD: u32 = 20;
+/// Price crossing a short daily SMA happens several times a month, which gives the
+/// band operand alerts to show its value in; a band alone rarely has an edge.
+const CROSS_SMA_PERIOD: u32 = 3;
+const UPPER_BAND: &str = "upper_band";
+const MIDDLE_BAND: &str = "middle_band";
+
+/// One backtest alert reduced to what K-OUTPUT-* compare: its date and every number in its values.
+type DailyAlert = (Option<String>, Vec<f64>);
 
 pub fn run(api: &Api, gates: &Gates, run_id: &str, report: &mut Report) {
     report.section("QA API contract gates");
@@ -283,4 +294,104 @@ pub fn run(api: &Api, gates: &Gates, run_id: &str, report: &mut Report) {
         ),
         Duration::ZERO,
     );
+    run_daily_outputs(api, run_id, report);
+}
+
+/// The brief: without `output` a multi-line indicator reads its first line, `upper_band` for bbands.
+fn run_daily_outputs(api: &Api, run_id: &str, report: &mut Report) {
+    let user = format!("qa-{run_id}-outputs");
+    let default = daily_band_alerts(api, &user, None);
+    let upper = daily_band_alerts(api, &user, Some(UPPER_BAND));
+    let middle = daily_band_alerts(api, &user, Some(MIDDLE_BAND));
+    let count = |a: &Option<Vec<DailyAlert>>| a.as_ref().map_or(0, Vec::len);
+    let same = default.as_ref().is_some_and(|d| !d.is_empty()) && default == upper;
+    report.add(
+        Section::QaContract,
+        "K-OUTPUT-DAILY",
+        same,
+        format!(
+            "backtest of bbands(1day) without output equals output upper_band on {DAILY_SYMBOL} ({} vs {} alerts)",
+            count(&default),
+            count(&upper)
+        ),
+        Duration::ZERO,
+    );
+    let values = |a: &Vec<DailyAlert>| a.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+    let honoured = match (&default, &middle) {
+        (Some(d), Some(m)) => !d.is_empty() && !m.is_empty() && values(d) != values(m),
+        _ => false,
+    };
+    report.add(
+        Section::QaContract,
+        "K-OUTPUT-HONOURED",
+        honoured,
+        "output middle_band reads a different line than the default (values differ)".to_owned(),
+        Duration::ZERO,
+    );
+}
+
+/// Backtest of `price crosses sma(3) and bbands(1day) > 0` on the daily symbol, or None when any step fails.
+fn daily_band_alerts(api: &Api, user: &str, output: Option<&str>) -> Option<Vec<DailyAlert>> {
+    let mut spec =
+        json!({"name": "bbands", "interval": "1day", "time_period": BBANDS_DAILY_PERIOD});
+    if let Some(o) = output {
+        spec["output"] = json!(o);
+    }
+    let body = json!({
+        "name": format!("bands-{}", output.unwrap_or("default")),
+        "symbols": [DAILY_SYMBOL],
+        "condition": {"all": [
+            {"left": {"price": {}}, "op": "crosses_above",
+             "right": {"indicator": {"name": "sma", "interval": "1day", "time_period": CROSS_SMA_PERIOD}}},
+            {"left": {"indicator": spec}, "op": "gt", "right": {"value": 0}},
+        ]},
+    });
+    let created = api.create_rule(user, &body);
+    let rid = created
+        .rule_id()
+        .filter(|_| created.status == HTTP_CREATED)?;
+    let bt = api.backtest(user, &rid, BACKTEST_DAYS);
+    api.delete_rule(user, &rid);
+    if bt.status != HTTP_OK {
+        return None;
+    }
+    let alerts = bt.body.get(ALERTS_KEY)?.as_array()?;
+    Some(
+        alerts
+            .iter()
+            .map(|a| {
+                let mut nums = numbers(a.get("values").unwrap_or(&Value::Null));
+                nums.sort_by(f64::total_cmp);
+                let at = a
+                    .get("triggered_at")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                (at, nums)
+            })
+            .collect(),
+    )
+}
+
+/// Every number inside an alert's values, whatever shape the engine gives them.
+fn numbers(node: &Value) -> Vec<f64> {
+    match node {
+        Value::Number(n) => n.as_f64().into_iter().collect(),
+        Value::Array(items) => items.iter().flat_map(numbers).collect(),
+        Value::Object(map) => map.values().flat_map(numbers).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::numbers;
+    use serde_json::json;
+
+    #[test]
+    fn numbers_walks_any_shape() {
+        let v = json!({"bbands": 3.5, "nested": [1, {"x": 2}], "flag": true, "s": "7"});
+        let mut got = numbers(&v);
+        got.sort_by(f64::total_cmp);
+        assert_eq!(got, vec![1.0, 2.0, 3.5]);
+    }
 }

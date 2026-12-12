@@ -35,6 +35,12 @@ RTT_PROBES = 10
 SINGLE_TICK_PROBES = 20
 OPENAPI_PATHS = ("/openapi.json", "/openapi.yaml", "/docs/openapi.json")
 MS = 1000.0
+DAILY_SYMBOL = "AAPL"
+BACKTEST_DAYS = 30
+BBANDS_DAILY_PERIOD = 20
+# Price crossing a short daily SMA happens several times a month, which gives the
+# band operand alerts to show its value in; a band alone rarely has an edge.
+CROSS_SMA_PERIOD = 3
 P99 = 0.99
 
 
@@ -233,6 +239,54 @@ def run_contract(http, gates, rep, run_id):
             found = path
             break
     rep.gate("contract", "K-OPENAPI", bool(found), f"a machine-readable OpenAPI document is served ({found or 'none of ' + ', '.join(OPENAPI_PATHS)})")
+    run_daily_outputs(http, rep, run_id)
+
+
+def numbers(node):
+    """Every number inside an alert's values, whatever shape the engine gives them."""
+    if isinstance(node, bool):
+        return []
+    if isinstance(node, (int, float)):
+        return [float(node)]
+    if isinstance(node, dict):
+        return [x for v in node.values() for x in numbers(v)]
+    if isinstance(node, list):
+        return [x for v in node for x in numbers(v)]
+    return []
+
+
+def daily_band_alerts(http, user, output):
+    """Backtest of `price crosses sma(3) and bbands(1day) > 0`: [(triggered_at, numbers)] or None."""
+    spec = {"name": "bbands", "interval": "1day", "time_period": BBANDS_DAILY_PERIOD}
+    if output:
+        spec["output"] = output
+    st, body, _ = http.create(user, {"name": f"bands-{output or 'default'}", "symbols": [DAILY_SYMBOL],
+                                     "condition": {"all": [
+                                         {"left": {"price": {}}, "op": "crosses_above",
+                                          "right": {"indicator": {"name": "sma", "interval": "1day", "time_period": CROSS_SMA_PERIOD}}},
+                                         {"left": {"indicator": spec}, "op": "gt", "right": {"value": 0}}]}})
+    rid = body.get("rule_id") if isinstance(body, dict) else None
+    if st != 201 or not rid:
+        return None
+    st, body, _ = http.call("backtest", "GET", http.user(user, f"/rules/{rid}/backtest?days={BACKTEST_DAYS}"))
+    http.delete(user, rid)
+    alerts = body.get("alerts") if st == 200 and isinstance(body, dict) else None
+    if not isinstance(alerts, list):
+        return None
+    return [(a.get("triggered_at"), sorted(numbers(a.get("values")))) for a in alerts]
+
+
+def run_daily_outputs(http, rep, run_id):
+    """The brief: without output a multi-line indicator reads its first line, upper_band for bbands."""
+    user = f"qa-{run_id}-outputs"
+    default, upper, middle = (daily_band_alerts(http, user, o) for o in (None, "upper_band", "middle_band"))
+    ok = bool(default) and default == upper
+    rep.gate("contract", "K-OUTPUT-DAILY", ok,
+             f"backtest of bbands(1day) without output equals output upper_band on {DAILY_SYMBOL} "
+             f"({len(default or [])} vs {len(upper or [])} alerts)")
+    honoured = bool(middle) and bool(default) and [n for _, n in middle] != [n for _, n in default]
+    rep.gate("contract", "K-OUTPUT-HONOURED", honoured,
+             "output middle_band reads a different line than the default (values differ)")
 
 
 def materialise(case, run_id, base):

@@ -80,6 +80,26 @@ def case(cid, category, description, rules, steps):
     return c
 
 
+def line(name, output=None, period=None, interval="1min"):
+    """A multi-line indicator operand; output None leaves the line to the default."""
+    spec = {"name": name, "interval": interval}
+    if period is not None:
+        spec["time_period"] = period
+    if output is not None:
+        spec["output"] = output
+    return {"indicator": spec}
+
+
+def same_alerts(c, *groups):
+    """Pins that rules in each group fire identically, and that each group fires at all."""
+    for keys in groups:
+        first = c["expected"][keys[0]]
+        assert first, f"{c['id']}: {keys[0]} never fires; the case proves nothing"
+        for k in keys[1:]:
+            assert c["expected"][k] == first, f"{c['id']}: {k} differs from {keys[0]}"
+    return c
+
+
 def post(tick_list, status=200):
     return {"post": tick_list, "expect_status": status}
 
@@ -182,7 +202,40 @@ def hand_cases():
              [rule("r", leaf(ind("sma", 2), "crosses_above", ind("sma", 4)))],
              [post(ticks("$A", [100] * 12 + [90] * 6 + [110] * 9 + [110]))]),
     ]
-    return cases
+    return cases + output_cases()
+
+
+BB_PERIOD = 5
+# Calm 1min candles around 100, then spikes well outside 2 deviations, so every
+# deviation variant agrees on when price leaves the bands.
+BB_PATH = ([99.5, 100.5] * 5 + [108, 100, 99.5, 100.5, 99.5, 100.5, 99.5, 91, 100.5, 99.5, 100.5, 99.5, 112, 100])
+# One tick per minute: a flat lead-in longer than 26 + 9 candles makes every EMA
+# seeding agree, then long swings give clean zero and signal crossings.
+MACD_PATH = ([100] * 40 + [100 - 1.0 * i for i in range(30)] + [70 + 1.5 * i for i in range(30)]
+             + [115 - 1.5 * i for i in range(30)] + [70 + 1.5 * i for i in range(30)])
+
+
+def output_cases():
+    """The brief's multi-line indicators: output picks the line, no output means the first line."""
+    bb_ticks = [post(ticks("$A", [p for p in BB_PATH for _ in range(3)]))]
+    macd_ticks = [post(ticks("$A", MACD_PATH, spacing=60))]
+    return [
+        same_alerts(case("Q-OUT-01", "outputs", "bbands without output is the upper band",
+                         [rule("default", leaf(PRICE, "gt", line("bbands", period=BB_PERIOD))),
+                          rule("upper", leaf(PRICE, "gt", line("bbands", "upper_band", BB_PERIOD)))],
+                         bb_ticks), ("default", "upper")),
+        same_alerts(case("Q-OUT-02", "outputs", "bbands middle_band is sma of the same period; lower_band is honoured",
+                         [rule("middle", leaf(PRICE, "crosses_above", line("bbands", "middle_band", BB_PERIOD))),
+                          rule("sma", leaf(PRICE, "crosses_above", ind("sma", BB_PERIOD))),
+                          rule("lower", leaf(PRICE, "lt", line("bbands", "lower_band", BB_PERIOD)))],
+                         bb_ticks), ("middle", "sma"), ("lower",)),
+        same_alerts(case("Q-OUT-03", "outputs", "macd without output is the macd line; hist crossing 0 is macd crossing signal",
+                         [rule("default", leaf(line("macd"), "crosses_above", value(0))),
+                          rule("named", leaf(line("macd", "macd"), "crosses_above", value(0))),
+                          rule("hist", leaf(line("macd", "macd_hist"), "crosses_above", value(0))),
+                          rule("signal", leaf(line("macd"), "crosses_above", line("macd", "macd_signal")))],
+                         macd_ticks), ("default", "named"), ("hist", "signal")),
+    ]
 
 
 # ---------- random cases ----------
@@ -284,6 +337,15 @@ def validation_cases():
         ("QV20", "condition is an array", body([ok_leaf])),
         ("QV21", "unknown operator case-variant GT", body(leaf(PRICE, "GT", value(1)))),
         ("QV22", "field with an empty path", body(leaf({"field": ""}, "gt", value(1)))),
+        ("QV23", "macd output macd_line on 1day (lines are macd, macd_signal, macd_hist)",
+         body(leaf(line("macd", "macd_line", interval="1day"), "gt", value(0)), symbols=("AAPL",))),
+        ("QV24", "macd output macd_line on 5min", body(leaf(line("macd", "macd_line", interval="5min"), "gt", value(0)))),
+        ("QV25", "bbands output that is not a band", body(leaf(line("bbands", "top", 20), "gt", value(0)))),
+        ("QV26", "ema 1h mixed with sma 1day", body({"all": [leaf(ind("ema", 9, "1h"), "gt", ind("sma", 20, "1day"))]},
+                                                   symbols=("AAPL",))),
+        ("QV27", "stream indicator mixed with a field", body({"all": [leaf(ind("sma", 5), "gt", value(1)),
+                                                                     leaf({"field": "statistics.valuations_metrics.trailing_pe"}, "lt", value(30))]},
+                                                            symbols=("AAPL",))),
     ]
     raw = [
         ("QV30", "body is not JSON", "not json"),
@@ -299,6 +361,11 @@ def validation_cases():
         ("QV53", "macd and bbands are accepted", body({"all": [leaf({"indicator": {"name": "macd", "interval": "1min"}}, "gt", value(0)),
                                                          leaf({"indicator": {"name": "bbands", "interval": "1min", "time_period": 20}}, "gt", value(0))]})),
         ("QV54", "daily rule on several stocks", body(leaf(PRICE, "gt", value(1)), symbols=("AAPL", "MSFT"))),
+        ("QV56", "macd output macd_signal on 1day", body(leaf(line("macd", "macd_signal", interval="1day"), "gt", value(-1e9)),
+                                                         symbols=("AAPL",))),
+        ("QV57", "bbands output lower_band on 5min", body(leaf(PRICE, "lt", line("bbands", "lower_band", 20, "5min")))),
+        ("QV58", "price mixes with a 1day indicator", body(leaf(PRICE, "gt", ind("sma", 20, "1day")), symbols=("AAPL",))),
+        ("QV59", "price mixes with a 1h indicator", body(leaf(PRICE, "gt", ind("ema", 9, "1h")))),
         ("QV55", "field operand", body(leaf({"field": "statistics.valuations_metrics.trailing_pe"}, "lt", value(30)), symbols=("AAPL",))),
     ]
     out = [{"id": i, "description": d, "body": b, "expect_status": 400} for i, d, b in bad]
