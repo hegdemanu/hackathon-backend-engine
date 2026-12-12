@@ -215,16 +215,18 @@ func (f *Feed) session(ctx context.Context) error {
 
 var errStale = errors.New("websocket went quiet")
 
-// liveTick stamps a provider price with the provider's timestamp: the brief
-// defines triggered_at as the tick's time, and the same time places the tick
-// in the candle the API builds. Twelve Data rounds it down to the minute.
-// Without a timestamp the arrival time is used.
+// liveTick turns a provider price event into a tick. The event's timestamp
+// is the minute the price belongs to, not the moment of the price: the
+// moment is when the event arrives, so that is the tick's time and an
+// alert's triggered_at, and latency is measured from it. The minute places
+// the price in its candle, and an event for an older minute corrects a
+// closed candle's close (see Service.apply).
 func liveTick(m wsMessage, received time.Time) Tick {
-	at := received
+	t := Tick{Symbol: m.Symbol, Price: m.Price, Time: received, Received: received}
 	if m.Timestamp > 0 {
-		at = time.UnixMilli(int64(m.Timestamp * millisPerSecond)).UTC()
+		t.Minute = time.UnixMilli(int64(m.Timestamp * millisPerSecond)).UTC().Truncate(time.Minute)
 	}
-	return Tick{Symbol: m.Symbol, Price: m.Price, Time: at, Received: received}
+	return t
 }
 
 func (f *Feed) send(ctx context.Context, conn *websocket.Conn, action string, symbols []string) error {

@@ -151,7 +151,7 @@ func (ss *seriesSet) warm(interval string, bars []twelvedata.Bar, now time.Time)
 // update feeds a tick and writes indicator values into snap.
 func (ss *seriesSet) update(t Tick, snap rule.MapSnapshot) {
 	for _, s := range ss.byInterval {
-		start := t.Time.UTC().Truncate(s.interval.Duration)
+		start := t.candleTime().UTC().Truncate(s.interval.Duration)
 		switch {
 		case !s.hasOpen:
 			s.markGap(start)
@@ -164,12 +164,49 @@ func (ss *seriesSet) update(t Tick, snap rule.MapSnapshot) {
 		default:
 			s.open.Close = t.Price
 		}
-		for key, c := range s.calcs {
-			if v, ok := c.impl.Value(); ok {
-				snap[key] = v
+		s.values(snap)
+	}
+}
+
+// values writes the indicators' current values into snap.
+func (ss *seriesSet) values(snap rule.MapSnapshot) {
+	for _, s := range ss.byInterval {
+		s.values(snap)
+	}
+}
+
+func (s *series) values(snap rule.MapSnapshot) {
+	for key, c := range s.calcs {
+		if v, ok := c.impl.Value(); ok {
+			snap[key] = v
+		}
+	}
+}
+
+// correct sets the close of the closed candle that ends with minute to
+// price and recomputes the indicators. A series whose candle for minute is
+// still open, or ends after minute, is left alone: its close is a later
+// price. It reports whether any candle changed.
+func (ss *seriesSet) correct(minute time.Time, price float64) bool {
+	changed := false
+	for _, s := range ss.byInterval {
+		start := minute.UTC().Truncate(s.interval.Duration)
+		endsWithMinute := start.Add(s.interval.Duration).Equal(minute.Add(time.Minute))
+		if !s.hasOpen || !start.Before(s.open.Start) || !endsWithMinute {
+			continue
+		}
+		for i := len(s.history) - 1; i >= 0 && !s.history[i].Start.Before(start); i-- {
+			if s.history[i].Start.Equal(start) {
+				s.history[i].Close = price
+				for key, c := range s.calcs {
+					s.calcs[key] = newCalc(c.ind, s.history)
+				}
+				changed = true
+				break
 			}
 		}
 	}
+	return changed
 }
 
 // markGap marks the series stale when candles are missing between the last
