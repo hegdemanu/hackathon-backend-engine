@@ -7,11 +7,17 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// SeenBucket records each (rule, symbol, news item) that fired, so an item
-// fires once per rule even across restarts and overlapping polls.
+// SeenBucket records, per (rule, symbol), which news items that rule has
+// already accounted for: items that fired, and items that were already out
+// when the rule started watching. That is what makes an item fire once per
+// rule, also across restarts and overlapping polls.
 const SeenBucket = "news_seen"
 
-// Repository stores which items fired.
+// baselineItemID marks a (rule, symbol) whose baseline is recorded. API item
+// ids are never empty, so it cannot collide with one.
+const baselineItemID = ""
+
+// Repository stores which items each rule has seen.
 type Repository struct{ db *bolt.DB }
 
 // NewRepository returns a news repository on db.
@@ -21,9 +27,42 @@ func seenKey(ruleID, sym, itemID string) []byte {
 	return []byte(ruleID + "\x00" + sym + "\x00" + itemID)
 }
 
-// fire saves the alert unless the item already fired for the rule, in one
-// transaction. It reports whether the alert was saved.
+// baselined reports whether the rule's baseline for sym is recorded.
+func (r *Repository) baselined(ruleID, sym string) (bool, error) {
+	found := false
+	err := r.db.View(func(tx *bolt.Tx) error {
+		found = tx.Bucket([]byte(SeenBucket)).Get(seenKey(ruleID, sym, baselineItemID)) != nil
+		return nil
+	})
+	return found, err
+}
+
+// saveBaseline records itemIDs as seen without alerting, together with the
+// baseline marker, in one transaction.
+func (r *Repository) saveBaseline(ruleID, sym string, itemIDs []string) error {
+	return r.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(SeenBucket))
+		for _, id := range itemIDs {
+			if err := b.Put(seenKey(ruleID, sym, id), []byte{1}); err != nil {
+				return err
+			}
+		}
+		return b.Put(seenKey(ruleID, sym, baselineItemID), []byte{1})
+	})
+}
+
+// fire saves the alert unless the item was already seen by the rule, in one
+// transaction with the seen mark. It reports whether the alert was saved.
 func (r *Repository) fire(a *alert.Alert, itemID string) (bool, error) {
+	// Most polls see items the rule already saw: a read transaction answers
+	// those without a disk write.
+	seen := false
+	if err := r.db.View(func(tx *bolt.Tx) error {
+		seen = tx.Bucket([]byte(SeenBucket)).Get(seenKey(a.RuleID, a.Symbol, itemID)) != nil
+		return nil
+	}); err != nil || seen {
+		return false, err
+	}
 	saved := false
 	err := r.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(SeenBucket))

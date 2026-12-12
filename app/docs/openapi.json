@@ -433,7 +433,7 @@
                 "description": "Only items whose title contains this, ignoring case"
               }
             },
-            "description": "Instead of condition: fire once for each news item (press release) published after the rule was created. Alerts carry the headline in message."
+            "description": "Instead of condition: fire once for each news item (press release from /press_releases) that reaches the API after the rule was created, including one dated up to a day earlier that was published late. Alerts carry the headline in message and the release time in triggered_at."
           }
         },
         "required": [

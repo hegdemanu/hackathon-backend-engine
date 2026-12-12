@@ -36,7 +36,7 @@ python3 evals/run_evals.py --url http://localhost:8080
 | 5 Scale | built: per-symbol index and locks, sharded workers, bounded memory, load test below |
 | 6 Fundamentals | done: `field` on any endpoint, compared with values or other fields |
 | 7 Daily at scale | built: a worker checks each daily rule once per new closed candle (hourly pass, new rules at once); one cached call per symbol and operand serves every rule; all calls share the credit limiter |
-| 8 Earnings and news | built: earnings through `field` (`earnings.earnings.0.surprise_prc`); news rules `{"event": {"type": "news", "match": "..."}}` fire once per press release published after the rule was created |
+| 8 Earnings and news | built: earnings through `field` (`earnings.earnings.0.surprise_prc`); news rules `{"event": {"type": "news", "match": "..."}}` fire once per press release that reaches the API after the rule was created |
 | 9 UI | built: trader UI at `/`, served from the same binary (`app/web`) |
 
 ## How rules are found for a tick
@@ -53,9 +53,11 @@ A rule fires when its condition goes from false to true, and re-arms only after 
 
 `POST /eval/ticks` validates the whole request (symbols, prices, timestamps, order against the saved last tick) before applying anything, then applies it and saves the alerts, rule state and candles in one transaction before answering 200.
 
+A news rule fires on items, not on a condition. Each (rule, symbol, release id) it has accounted for is a key in `news_seen`, written in the same transaction as the alert, so a release fires a rule once however often it is polled or the engine restarts. On a rule's first poll of a symbol, releases already out and dated before the rule are recorded as seen without alerting; anything that shows up later fires, even if its datetime is a few minutes before the rule (releases reach the API late).
+
 ## How credits are spent
 
-All REST calls go through one limiter of `CREDITS_PER_MINUTE` per wall-clock minute. On a 429 the limiter marks the minute as spent and every caller waits for the next minute. Responses are cached for ten minutes and concurrent identical requests share one call, so many rules on the same symbol cost one credit. A backtest or a daily check costs, per symbol, one `time_series` call, one call per distinct indicator and one per fundamentals endpoint, shared by every rule on that symbol. Daily rules are rechecked hourly; news is polled every five minutes, one call per symbol with news rules. Stream warm-up costs one call per (symbol, interval). The stream itself is WebSocket and costs no REST credits.
+All REST calls go through one limiter of `CREDITS_PER_MINUTE` per wall-clock minute. On a 429 the limiter marks the minute as spent and every caller waits for the next minute. Responses are cached for ten minutes and concurrent identical requests share one call, so many rules on the same symbol cost one credit. A backtest or a daily check costs, per symbol, one `time_series` call, one call per distinct indicator and one per fundamentals endpoint, shared by every rule on that symbol. Daily rules are rechecked hourly; news is polled every five minutes, one call per symbol with news rules (a new rule's symbols are polled at once; a symbol with more than ten releases since the last poll reads up to three pages). Stream warm-up costs one call per (symbol, interval). The stream itself is WebSocket and costs no REST credits.
 
 ## Scale
 

@@ -300,28 +300,60 @@ func firstSeries(row map[string]string) string {
 
 // NewsItem is one press release.
 type NewsItem struct {
-	ID       string    `json:"id"`
-	Datetime time.Time `json:"datetime"`
-	Title    string    `json:"title"`
+	ID       string
+	Datetime time.Time
+	Title    string
 }
 
-// endpointPressReleases serves company press releases, newest first.
-const endpointPressReleases = "press_releases"
+// Press releases vocabulary.
+const (
+	endpointPressReleases = "press_releases"
+	paramPage             = "page"
+)
 
-// News returns a symbol's latest press releases, newest first. Not cached:
-// freshness is the point.
-func (c *Client) News(ctx context.Context, symbol string, size int) ([]NewsItem, error) {
-	body, err := c.fetch(ctx, endpointPressReleases, map[string]string{paramSymbol: symbol, paramOutputSize: strconv.Itoa(size)})
+// newsLayouts are the datetime formats press releases come in: RFC 3339
+// as documented, and the API's plain layout in UTC as a fallback.
+var newsLayouts = []string{time.RFC3339, intradayLayout}
+
+// News returns one page of a symbol's press releases, newest first; page
+// counts from 1. Not cached: freshness is the point. An item whose datetime
+// cannot be read is dropped instead of failing the whole page.
+func (c *Client) News(ctx context.Context, symbol string, size, page int) ([]NewsItem, error) {
+	body, err := c.fetch(ctx, endpointPressReleases, map[string]string{
+		paramSymbol: symbol, paramOutputSize: strconv.Itoa(size), paramPage: strconv.Itoa(page),
+	})
 	if err != nil {
 		return nil, err
 	}
 	var resp struct {
-		Items []NewsItem `json:"press_releases"`
+		Items []struct {
+			ID       string `json:"id"`
+			Datetime string `json:"datetime"`
+			Title    string `json:"title"`
+		} `json:"press_releases"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", endpointPressReleases, err)
 	}
-	return resp.Items, nil
+	items := make([]NewsItem, 0, len(resp.Items))
+	for _, it := range resp.Items {
+		at, ok := parseNewsTime(it.Datetime)
+		if !ok {
+			slog.Warn("press release with unreadable datetime", "symbol", symbol, "id", it.ID, "datetime", it.Datetime)
+			continue
+		}
+		items = append(items, NewsItem{ID: it.ID, Datetime: at, Title: it.Title})
+	}
+	return items, nil
+}
+
+func parseNewsTime(s string) (time.Time, bool) {
+	for _, layout := range newsLayouts {
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // Fundamentals returns the decoded response of a fundamentals endpoint, or
