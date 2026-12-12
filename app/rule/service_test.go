@@ -18,6 +18,10 @@ func TestParseRule(t *testing.T) {
 		{"mixed kinds", `{"symbols":["AAPL"],"condition":{"all":[
 			{"left":{"indicator":{"name":"rsi","interval":"5min","time_period":14}},"op":"lt","right":{"value":30}},
 			{"left":{"field":"statistics.valuations_metrics.trailing_pe"},"op":"lt","right":{"value":30}}]}}`, "mixes intraday"},
+		{"stream and 1day indicators", `{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"ema","interval":"1h","time_period":9}},"op":"gt",
+			"right":{"indicator":{"name":"sma","interval":"1day","time_period":50}}}}`, "mixes intraday"},
+		{"unknown output, daily", `{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"macd","interval":"1day","output":"macd_line"}},"op":"gt","right":{"value":0}}}`, "no output"},
+		{"unknown output, stream", `{"symbols":["AAPL"],"condition":{"left":{"indicator":{"name":"bbands","interval":"5min","output":"top"}},"op":"lt","right":{"price":{}}}}`, "no output"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

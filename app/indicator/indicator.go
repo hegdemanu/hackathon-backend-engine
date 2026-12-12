@@ -143,7 +143,7 @@ var constructors = map[Name]definition{
 	BBands: {
 		params:  map[string]paramKind{ParamTimePeriod: periodParam, ParamSD: numberParam},
 		fixed:   map[string]string{ParamSeriesType: seriesTypeClose, ParamMAType: maTypeSMA},
-		outputs: []string{OutputMiddleBand, OutputUpperBand, OutputLowerBand},
+		outputs: []string{OutputUpperBand, OutputMiddleBand, OutputLowerBand},
 		build: func(s Spec) Calculator {
 			return newBBands(s.period(ParamTimePeriod, defaultBBandsPeriod), s.number(ParamSD, defaultBBandsSD), s.Output)
 		},
@@ -166,6 +166,28 @@ func SupportedNames() []string {
 	return names
 }
 
+// DefaultOutput is the line a rule of a multi-line indicator uses when it
+// names no output: the first line of the API response, macd for macd and
+// upper_band for bbands. It is empty for single-line indicators, and for
+// indicators the stream does not compute, where the API's own line applies.
+func DefaultOutput(name Name) string {
+	if def, ok := constructors[name]; ok && len(def.outputs) > 1 {
+		return def.outputs[0]
+	}
+	return ""
+}
+
+// ValidateOutput checks a named output against the indicator's lines. It
+// knows the lines of the indicators the stream computes and accepts any
+// output for others, which only the API can check.
+func ValidateOutput(name Name, output string) error {
+	def, ok := constructors[name]
+	if !ok || output == "" || slices.Contains(def.outputs, output) {
+		return nil
+	}
+	return fmt.Errorf("%s has no output %q; outputs: %s", name, output, strings.Join(def.outputs, ", "))
+}
+
 // Validate checks that the stream computes exactly what the API would for
 // spec, and says what to fix when it would not.
 func Validate(name Name, spec Spec) error {
@@ -174,8 +196,8 @@ func Validate(name Name, spec Spec) error {
 		return fmt.Errorf("indicator %q is not available on intraday intervals, which are computed on the stream; stream indicators: %s",
 			name, strings.Join(SupportedNames(), ", "))
 	}
-	if spec.Output != "" && !slices.Contains(def.outputs, spec.Output) {
-		return fmt.Errorf("%s has no output %q; outputs: %s", name, spec.Output, strings.Join(def.outputs, ", "))
+	if err := ValidateOutput(name, spec.Output); err != nil {
+		return err
 	}
 	for k, v := range spec.Params {
 		if want, ok := def.fixed[k]; ok {
@@ -436,11 +458,11 @@ func (b *bbandsCalc) Value() (float64, bool) {
 		return 0, false
 	}
 	switch b.output {
-	case OutputUpperBand:
-		return mid + b.k*b.sma.stddev(), true
+	case OutputMiddleBand:
+		return mid, true
 	case OutputLowerBand:
 		return mid - b.k*b.sma.stddev(), true
-	default:
-		return mid, true
+	default: // upper_band, the first line
+		return mid + b.k*b.sma.stddev(), true
 	}
 }

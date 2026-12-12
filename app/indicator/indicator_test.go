@@ -77,8 +77,14 @@ func TestMACDAndBBandsOutputs(t *testing.T) {
 		t.Fatalf("hist %v != macd %v - signal %v", hist, line, sig)
 	}
 	p := map[string]int{ParamTimePeriod: 4, ParamSD: 2}
-	mid, _ := feed(New(BBands, spec(p, "")), 2, 4, 4, 6)
+	mid, _ := feed(New(BBands, spec(p, OutputMiddleBand)), 2, 4, 4, 6)
 	up, _ := feed(New(BBands, spec(p, OutputUpperBand)), 2, 4, 4, 6)
+	if first, _ := feed(New(BBands, spec(p, DefaultOutput(BBands))), 2, 4, 4, 6); first != up {
+		t.Fatalf("bbands without output = %v, want the upper band %v, the first line", first, up)
+	}
+	if DefaultOutput(MACD) != OutputMACD || DefaultOutput(SMA) != "" {
+		t.Fatalf("default outputs: macd %q, sma %q", DefaultOutput(MACD), DefaultOutput(SMA))
+	}
 	lo, _ := feed(New(BBands, spec(p, OutputLowerBand)), 2, 4, 4, 6)
 	sd := math.Sqrt(2) // population sd of 2,4,4,6
 	if !near(mid, 4) || !near(up, 4+2*sd) || !near(lo, 4-2*sd) {
