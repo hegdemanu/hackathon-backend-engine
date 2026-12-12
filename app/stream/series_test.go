@@ -44,7 +44,7 @@ func newSMASeries(t *testing.T) (*seriesSet, *series) {
 
 func TestWarmKeepsLocalCandlesAfterTheAPIs(t *testing.T) {
 	ss, s := newSMASeries(t)
-	snap := rule.MapSnapshot{}
+	snap := mapSink{}
 	// Live candles 15:03 and 15:04 close; 15:05 is open.
 	for i, p := range []float64{30, 40, 50} {
 		ss.update(Tick{Symbol: "EUR/USD", Price: p, Time: t0.Add(time.Duration(3+i) * time.Minute)}, snap)
@@ -82,7 +82,7 @@ func TestGapAsksTheAPIOnce(t *testing.T) {
 		t.Fatalf("a warm-up is in flight, got %v", got)
 	}
 	ss.warm(rule.Interval1Min, minuteBars(t0, 1, 2), t0.Add(2*time.Minute))
-	snap := rule.MapSnapshot{}
+	snap := mapSink{}
 	// The 15:02 candle is open; the next tick comes at 15:05.
 	ss.update(Tick{Symbol: "EUR/USD", Price: 3, Time: t0.Add(2 * time.Minute)}, snap)
 	ss.update(Tick{Symbol: "EUR/USD", Price: 6, Time: t0.Add(5 * time.Minute)}, snap)
@@ -173,3 +173,8 @@ func TestLiveIndicatorWarmsUpFromHistory(t *testing.T) {
 		t.Fatalf("history called %d times, want once", src.calls)
 	}
 }
+
+// mapSink collects indicator values by key.
+type mapSink rule.MapSnapshot
+
+func (m mapSink) setValue(key string, v float64) { m[key] = v }

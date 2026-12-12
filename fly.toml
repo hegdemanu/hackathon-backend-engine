@@ -1,5 +1,5 @@
 # Deploy: fly launch --no-deploy --copy-config && fly volumes create data --size 1
-#         fly secrets set TWELVEDATA_API_KEY=... EVAL_TOKEN=... && fly deploy
+#         fly secrets set TWELVEDATA_API_KEY=... && fly deploy
 app = "buoyant-pebble-180"
 primary_region = "fra"
 
