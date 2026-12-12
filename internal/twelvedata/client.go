@@ -1,0 +1,317 @@
+// Package twelvedata is the REST client for Twelve Data: every call goes
+// through one credit limiter and a response cache.
+package twelvedata
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+)
+
+// API vocabulary.
+const (
+	endpointTimeSeries = "time_series"
+	paramSymbol        = "symbol"
+	paramInterval      = "interval"
+	paramOutputSize    = "outputsize"
+	paramTimezone      = "timezone"
+	paramAPIKey        = "apikey"
+	timezoneExchange   = "Exchange"
+	timezoneUTC        = "UTC"
+	statusError        = "error"
+	fieldDatetime      = "datetime"
+	fieldClose         = "close"
+)
+
+// Client limits.
+const (
+	requestTimeout  = 30 * time.Second
+	maxResponseSize = 32 << 20
+	// maxAttempts bounds retries after 429; each waits for the next minute.
+	maxAttempts = 3
+)
+
+// Client calls the Twelve Data REST API.
+type Client struct {
+	base    string
+	apiKey  string
+	http    *http.Client
+	limiter *Limiter
+	ttl     time.Duration
+
+	mu    sync.Mutex
+	cache map[string]cached
+	group singleflight.Group
+}
+
+type cached struct {
+	body    []byte
+	expires time.Time
+}
+
+// NewClient returns a client; responses are cached for ttl, so many rules on
+// the same symbol cost one credit.
+func NewClient(base, apiKey string, limiter *Limiter, ttl time.Duration) *Client {
+	return &Client{
+		base: strings.TrimRight(base, "/"), apiKey: apiKey,
+		http:    &http.Client{Timeout: requestTimeout},
+		limiter: limiter, ttl: ttl, cache: map[string]cached{},
+	}
+}
+
+// APIError is an error answer from Twelve Data.
+type APIError struct {
+	Code    int
+	Message string
+}
+
+func (e *APIError) Error() string { return fmt.Sprintf("twelve data %d: %s", e.Code, e.Message) }
+
+// Get calls endpoint with params and returns the JSON body.
+func (c *Client) Get(ctx context.Context, endpoint string, params map[string]string) ([]byte, error) {
+	k := cacheKey(endpoint, params)
+	c.mu.Lock()
+	if e, ok := c.cache[k]; ok && time.Now().Before(e.expires) {
+		c.mu.Unlock()
+		return e.body, nil
+	}
+	c.mu.Unlock()
+	v, err, _ := c.group.Do(k, func() (any, error) {
+		body, err := c.fetch(ctx, endpoint, params)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		c.cache[k] = cached{body: body, expires: time.Now().Add(c.ttl)}
+		c.mu.Unlock()
+		return body, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]byte), nil
+}
+
+func (c *Client) fetch(ctx context.Context, endpoint string, params map[string]string) ([]byte, error) {
+	q := url.Values{}
+	for k, v := range params {
+		q.Set(k, v)
+	}
+	q.Set(paramAPIKey, c.apiKey)
+	u := c.base + "/" + endpoint + "?" + q.Encode()
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := c.limiter.Acquire(ctx); err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("twelve data %s: %w", endpoint, err)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		var status struct {
+			Status  string `json:"status"`
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(body, &status)
+		if resp.StatusCode == http.StatusTooManyRequests || status.Code == http.StatusTooManyRequests {
+			slog.Warn("twelve data credits used up, waiting for the next minute", "endpoint", endpoint)
+			c.limiter.Exhaust()
+			continue
+		}
+		if resp.StatusCode >= 300 || status.Status == statusError {
+			code := status.Code
+			if code == 0 {
+				code = resp.StatusCode
+			}
+			return nil, &APIError{Code: code, Message: status.Message}
+		}
+		return body, nil
+	}
+	return nil, &APIError{Code: http.StatusTooManyRequests, Message: "credits used up after retries"}
+}
+
+func cacheKey(endpoint string, params map[string]string) string {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString(endpoint)
+	for _, k := range keys {
+		b.WriteString("&" + k + "=" + params[k])
+	}
+	return b.String()
+}
+
+// Candle is one OHLC bar.
+type Candle struct {
+	Date  string // as the API gives it: 2026-12-11 for daily bars
+	Close float64
+}
+
+// Series is a time series with its exchange metadata.
+type Series struct {
+	Candles  []Candle // oldest first
+	Timezone string   // exchange time zone, empty for crypto and forex
+	Type     string
+}
+
+// TimeSeries returns up to size candles, oldest first.
+func (c *Client) TimeSeries(ctx context.Context, symbol, interval string, size int) (*Series, error) {
+	body, err := c.Get(ctx, endpointTimeSeries, map[string]string{
+		paramSymbol: symbol, paramInterval: interval, paramOutputSize: strconv.Itoa(size), paramTimezone: timezoneExchange,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Meta struct {
+			Timezone string `json:"exchange_timezone"`
+			Type     string `json:"type"`
+		} `json:"meta"`
+		Values []map[string]string `json:"values"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("decode time_series: %w", err)
+	}
+	out := &Series{Timezone: resp.Meta.Timezone, Type: resp.Meta.Type}
+	for i := len(resp.Values) - 1; i >= 0; i-- {
+		v, err := strconv.ParseFloat(resp.Values[i][fieldClose], 64)
+		if err != nil {
+			continue
+		}
+		out.Candles = append(out.Candles, Candle{Date: resp.Values[i][fieldDatetime], Close: v})
+	}
+	return out, nil
+}
+
+// Bar is a candle with its start time.
+type Bar struct {
+	Start time.Time
+	Close float64
+}
+
+// intradayLayout is how the API writes intraday datetimes.
+const intradayLayout = "2006-01-02 15:04:05"
+
+// Bars returns up to size intraday candles in UTC, oldest first. The last
+// one may still be open.
+func (c *Client) Bars(ctx context.Context, symbol, interval string, size int) ([]Bar, error) {
+	body, err := c.Get(ctx, endpointTimeSeries, map[string]string{
+		paramSymbol: symbol, paramInterval: interval, paramOutputSize: strconv.Itoa(size), paramTimezone: timezoneUTC,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Values []struct {
+			Datetime string `json:"datetime"`
+			Close    string `json:"close"`
+		} `json:"values"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("decode time_series: %w", err)
+	}
+	bars := make([]Bar, 0, len(resp.Values))
+	for i := len(resp.Values) - 1; i >= 0; i-- {
+		v := resp.Values[i]
+		start, err := time.ParseInLocation(intradayLayout, v.Datetime, time.UTC)
+		if err != nil {
+			continue
+		}
+		price, err := strconv.ParseFloat(v.Close, 64)
+		if err != nil {
+			continue
+		}
+		bars = append(bars, Bar{Start: start, Close: price})
+	}
+	return bars, nil
+}
+
+// Indicator returns an indicator series keyed by datetime. output picks the
+// series of a multi-output indicator; empty means the one named like the
+// indicator, or the only one.
+func (c *Client) Indicator(ctx context.Context, name, symbol, interval, output string, params map[string]string, size int) (map[string]float64, error) {
+	p := map[string]string{paramSymbol: symbol, paramInterval: interval, paramOutputSize: strconv.Itoa(size), paramTimezone: timezoneExchange}
+	for k, v := range params {
+		p[k] = v
+	}
+	body, err := c.Get(ctx, name, p)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Values []map[string]string `json:"values"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", name, err)
+	}
+	out := make(map[string]float64, len(resp.Values))
+	for _, row := range resp.Values {
+		key := output
+		if key == "" {
+			key = name
+			if _, ok := row[key]; !ok {
+				key = firstSeries(row)
+			}
+		}
+		if v, err := strconv.ParseFloat(row[key], 64); err == nil {
+			out[row[fieldDatetime]] = v
+		}
+	}
+	return out, nil
+}
+
+func firstSeries(row map[string]string) string {
+	keys := make([]string, 0, len(row))
+	for k := range row {
+		if k != fieldDatetime {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
+}
+
+// Fundamentals returns the decoded response of a fundamentals endpoint, or
+// nil when the API has no such data for the symbol.
+func (c *Client) Fundamentals(ctx context.Context, endpoint, symbol string) (any, error) {
+	body, err := c.Get(ctx, endpoint, map[string]string{paramSymbol: symbol})
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code != http.StatusTooManyRequests && apiErr.Code < 500 {
+			return nil, nil // no data for this symbol: every comparison is false
+		}
+		return nil, err
+	}
+	var v any
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", endpoint, err)
+	}
+	return v, nil
+}

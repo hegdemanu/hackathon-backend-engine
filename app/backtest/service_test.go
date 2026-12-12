@@ -1,0 +1,130 @@
+package backtest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bg-manu/alertengine/app/rule"
+	"github.com/bg-manu/alertengine/internal/twelvedata"
+)
+
+// fixture serves the public eval candles, captured from Twelve Data.
+type fixture struct {
+	Candles map[string][]struct {
+		Date  string  `json:"date"`
+		Close float64 `json:"close"`
+		RSI   float64 `json:"rsi_14"`
+		SMA   float64 `json:"sma_20"`
+	} `json:"candles"`
+	Earnings map[string]any `json:"earnings"`
+}
+
+func (f *fixture) TimeSeries(_ context.Context, symbol, _ string, size int) (*twelvedata.Series, error) {
+	rows, ok := f.Candles[symbol]
+	if !ok {
+		return nil, fmt.Errorf("no fixture for %s", symbol)
+	}
+	s := &twelvedata.Series{}
+	if !strings.Contains(symbol, "/") {
+		s.Timezone = "America/New_York"
+	}
+	for _, r := range rows {
+		s.Candles = append(s.Candles, twelvedata.Candle{Date: r.Date, Close: r.Close})
+	}
+	if len(s.Candles) > size {
+		s.Candles = s.Candles[len(s.Candles)-size:]
+	}
+	return s, nil
+}
+
+func (f *fixture) Indicator(_ context.Context, name, symbol, _, _ string, params map[string]string, _ int) (map[string]float64, error) {
+	out := map[string]float64{}
+	for _, r := range f.Candles[symbol] {
+		switch {
+		case name == "rsi" && params["time_period"] == "14":
+			out[r.Date] = r.RSI
+		case name == "sma" && params["time_period"] == "20":
+			out[r.Date] = r.SMA
+		default:
+			return nil, fmt.Errorf("no fixture for %s %v", name, params)
+		}
+	}
+	return out, nil
+}
+
+func (f *fixture) Fundamentals(_ context.Context, endpoint, symbol string) (any, error) {
+	if endpoint != "earnings" {
+		return nil, nil
+	}
+	return f.Earnings[symbol], nil
+}
+
+func TestPublicDailyCases(t *testing.T) {
+	var fx fixture
+	readJSON(t, "testdata/public_candles.json", &fx)
+	var cases struct {
+		Daily        []evalCase `json:"daily"`
+		Fundamentals []evalCase `json:"fundamentals"`
+	}
+	readJSON(t, "testdata/public_cases.json", &cases)
+
+	svc := NewService(&fx)
+	svc.now = func() time.Time { return time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC) }
+	for _, c := range append(cases.Daily, cases.Fundamentals...) {
+		t.Run(c.ID, func(t *testing.T) {
+			r, err := rule.Parse("u", bytes.NewReader(c.Rule))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			for _, s := range r.Symbols {
+				if _, ok := fx.Candles[s]; !ok {
+					t.Skipf("no candles for %s in the fixture", s)
+				}
+			}
+			alerts, err := svc.Run(context.Background(), r, c.Days)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			var got, want []string
+			for _, a := range alerts {
+				got = append(got, a.Symbol+" "+a.TriggeredAt)
+			}
+			for _, e := range c.Expected {
+				want = append(want, e.Symbol+" "+e.Date)
+			}
+			sort.Strings(got)
+			sort.Strings(want)
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+type evalCase struct {
+	ID       string          `json:"id"`
+	Rule     json.RawMessage `json:"rule"`
+	Days     int             `json:"days"`
+	Expected []struct {
+		Symbol string `json:"symbol"`
+		Date   string `json:"date"`
+	} `json:"expected"`
+}
+
+func readJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,556 @@
+// Package stream evaluates rules on ticks: from the Twelve Data WebSocket
+// and from POST /eval/ticks, through the same code path.
+package stream
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"log/slog"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bg-manu/alertengine/app/alert"
+	"github.com/bg-manu/alertengine/app/rule"
+	"github.com/bg-manu/alertengine/internal/apperr"
+	"github.com/bg-manu/alertengine/internal/twelvedata"
+	bolt "go.etcd.io/bbolt"
+)
+
+// Buckets the stream persists to.
+const (
+	StateBucket  = "rule_state"   // rule id + symbol -> active flag, present only while active
+	SymbolBucket = "symbol_state" // symbol -> last tick time and snapshot
+)
+
+// shardBuffer bounds the ticks queued per shard worker.
+const shardBuffer = 1024
+
+// EvalPrefix marks symbols that only get ticks from POST /eval/ticks.
+const EvalPrefix = "EVAL:"
+
+// Tick is one price update.
+type Tick struct {
+	Symbol string
+	Price  float64
+	Time   time.Time
+	// Received is when the engine got the tick, for latency metrics.
+	Received time.Time
+}
+
+// Service holds the symbol -> rules index and the per-symbol market state.
+// Every symbol has its own lock, so ticks for different symbols are
+// evaluated in parallel and a tick only touches the rules of its symbol.
+type Service struct {
+	db *bolt.DB
+
+	mu      sync.RWMutex
+	symbols map[string]*symbolState
+
+	changed chan struct{} // signalled when the set of live symbols changes
+	now     func() time.Time
+
+	shards  []chan Tick         // live ticks, partitioned by symbol
+	observe func(time.Duration) // optional: receive-to-saved latency of a tick
+
+	preloaded map[string]bool // active rule states read in one pass at startup
+
+	history    HistorySource   // optional: warms stream indicators up
+	historyCtx context.Context // bounds warm-up requests
+}
+
+// HistorySource returns recent candles of a symbol, oldest first.
+type HistorySource interface {
+	Bars(ctx context.Context, symbol, interval string, size int) ([]twelvedata.Bar, error)
+}
+
+// UseHistory makes new stream indicators on live symbols warm up from src.
+// Call it before rules are loaded.
+func (s *Service) UseHistory(ctx context.Context, src HistorySource) {
+	s.history, s.historyCtx = src, ctx
+}
+
+type symbolState struct {
+	mu      sync.Mutex
+	symbol  string
+	rules   *ruleSet
+	series  *seriesSet
+	cur     rule.MapSnapshot // values at the last tick
+	prev    rule.MapSnapshot // values at the tick before, kept for reuse
+	last    time.Time
+	hasTick bool
+	dirty   bool
+}
+
+type ruleRef struct {
+	rule      *rule.Rule
+	active    bool    // the condition was true at the last tick
+	threshold float64 // for price-vs-constant rules, see ruleSet
+	indexed   bool
+}
+
+// NewService returns a stream service on db.
+func NewService(db *bolt.DB) *Service {
+	return &Service{
+		db:      db,
+		symbols: make(map[string]*symbolState),
+		changed: make(chan struct{}, 1),
+		now:     time.Now,
+	}
+}
+
+// RuleAdded implements rule.Listener.
+func (s *Service) RuleAdded(r *rule.Rule) {
+	if r.Daily() {
+		return // needs daily data; never decided by ticks
+	}
+	newLive := false
+	for _, sym := range r.Symbols {
+		st, created := s.state(sym)
+		st.mu.Lock()
+		st.rules.add(&ruleRef{rule: r, active: s.isActive(r.ID, sym)})
+		cold := st.series.require(r)
+		st.mu.Unlock()
+		for _, interval := range cold {
+			s.warmUp(st, interval)
+		}
+		newLive = newLive || (created && !strings.HasPrefix(sym, EvalPrefix))
+	}
+	if newLive {
+		s.signal()
+	}
+}
+
+// RuleDeleted implements rule.Listener.
+func (s *Service) RuleDeleted(r *rule.Rule) {
+	emptied := false
+	for _, sym := range r.Symbols {
+		s.mu.Lock()
+		st := s.symbols[sym]
+		if st != nil {
+			st.mu.Lock()
+			st.rules.remove(r.ID)
+			if st.rules.len() == 0 && !strings.HasPrefix(sym, EvalPrefix) {
+				// Keep EVAL state: tick order must survive rule churn.
+				delete(s.symbols, sym)
+				emptied = true
+			}
+			st.mu.Unlock()
+		}
+		s.mu.Unlock()
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(StateBucket))
+		for _, sym := range r.Symbols {
+			if err := b.Delete(stateKey(r.ID, sym)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Error("delete rule state", "rule", r.ID, "err", err)
+	}
+	if emptied {
+		s.signal()
+	}
+}
+
+// warmUp fetches history for a new candle series in the background. EVAL
+// symbols have no history by definition.
+func (s *Service) warmUp(st *symbolState, interval string) {
+	if s.history == nil || strings.HasPrefix(st.symbol, EvalPrefix) {
+		return
+	}
+	go func() {
+		bars, err := s.history.Bars(s.historyCtx, st.symbol, interval, maxHistory)
+		if err != nil {
+			slog.Warn("indicator warm-up failed", "symbol", st.symbol, "interval", interval, "err", err)
+			return
+		}
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.series.warm(interval, bars, s.now())
+		st.dirty = true
+	}()
+}
+
+func (s *Service) signal() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Changed is signalled when LiveSymbols changes.
+func (s *Service) Changed() <-chan struct{} { return s.changed }
+
+// LiveSymbols returns the symbols that need prices from the WebSocket.
+func (s *Service) LiveSymbols() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.symbols))
+	for sym := range s.symbols {
+		if !strings.HasPrefix(sym, EvalPrefix) {
+			out = append(out, sym)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// state returns the symbol's state, loading or creating it.
+func (s *Service) state(sym string) (*symbolState, bool) {
+	s.mu.RLock()
+	st := s.symbols[sym]
+	s.mu.RUnlock()
+	if st != nil {
+		return st, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st = s.symbols[sym]; st != nil {
+		return st, false
+	}
+	st = &symbolState{symbol: sym, rules: newRuleSet(), series: newSeriesSet()}
+	s.loadSymbol(st)
+	s.symbols[sym] = st
+	return st, true
+}
+
+func (s *Service) lookup(sym string) *symbolState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.symbols[sym]
+}
+
+// Ingest applies one live tick. Ticks older than the symbol's last tick are
+// dropped: the provider can resend after a reconnect.
+func (s *Service) Ingest(t Tick) {
+	st := s.lookup(t.Symbol)
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.hasTick && t.Time.Before(st.last) {
+		return
+	}
+	fired, changed := st.apply(t, s.now)
+	if len(fired) == 0 && len(changed) == 0 {
+		st.dirty = true // saved by the next Flush
+		return
+	}
+	// Batch shares one fsync between the shard workers saving at once.
+	// Market state is left to Flush: only alerts and rule state must be
+	// saved before the next tick.
+	st.dirty = true
+	err := s.db.Batch(func(tx *bolt.Tx) error {
+		return persist(tx, fired, changed, nil)
+	})
+	if err != nil {
+		slog.Error("persist tick", "symbol", t.Symbol, "err", err)
+	}
+}
+
+// StartWorkers starts n shard workers for live ticks. A symbol always maps
+// to the same worker, so its ticks stay in order, and different symbols are
+// evaluated in parallel. Channels are bounded: a slow disk slows the feed
+// instead of growing memory.
+func (s *Service) StartWorkers(ctx context.Context, n int) {
+	s.shards = make([]chan Tick, n)
+	for i := range s.shards {
+		ch := make(chan Tick, shardBuffer)
+		s.shards[i] = ch
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case t := <-ch:
+					s.Ingest(t)
+					if s.observe != nil && !t.Received.IsZero() {
+						s.observe(time.Since(t.Received))
+					}
+				}
+			}
+		}()
+	}
+}
+
+// Submit hands a live tick to its symbol's worker.
+func (s *Service) Submit(t Tick) {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(t.Symbol))
+	s.shards[h.Sum32()%uint32(len(s.shards))] <- t
+}
+
+// Observe sets a callback for each live tick's processing latency.
+func (s *Service) Observe(fn func(time.Duration)) { s.observe = fn }
+
+// IngestBatch applies eval ticks all or nothing: every tick is validated
+// before any is applied, and the call returns after alerts are saved.
+func (s *Service) IngestBatch(ticks []Tick) error {
+	if len(ticks) == 0 {
+		return nil
+	}
+	// Lock every symbol of the request in a fixed order.
+	names := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for i, t := range ticks {
+		if t.Symbol == "" {
+			return apperr.Invalid("ticks[%d]: symbol is required", i)
+		}
+		if math.IsNaN(t.Price) || math.IsInf(t.Price, 0) || t.Price <= 0 {
+			return apperr.Invalid("ticks[%d]: price must be a positive number", i)
+		}
+		if !seen[t.Symbol] {
+			seen[t.Symbol] = true
+			names = append(names, t.Symbol)
+		}
+	}
+	sort.Strings(names)
+	states := make(map[string]*symbolState, len(names))
+	locked := make([]*symbolState, 0, len(names))
+	for _, n := range names {
+		st, _ := s.state(n)
+		st.mu.Lock()
+		states[n] = st
+		locked = append(locked, st)
+	}
+	defer func() {
+		for _, st := range locked {
+			st.mu.Unlock()
+		}
+	}()
+
+	lastSeen := make(map[string]time.Time, len(names))
+	for n, st := range states {
+		if st.hasTick {
+			lastSeen[n] = st.last
+		}
+	}
+	for i, t := range ticks {
+		if prev, ok := lastSeen[t.Symbol]; ok && t.Time.Before(prev) {
+			return apperr.Invalid("ticks[%d]: %s timestamp %s is before the previous tick at %s",
+				i, t.Symbol, t.Time.UTC().Format(time.RFC3339Nano), prev.UTC().Format(time.RFC3339Nano))
+		}
+		lastSeen[t.Symbol] = t.Time
+	}
+
+	var fired []*alert.Alert
+	var changed []stateChange
+	for _, t := range ticks {
+		f, c := states[t.Symbol].apply(t, s.now)
+		fired = append(fired, f...)
+		changed = append(changed, c...)
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		return persist(tx, fired, changed, locked)
+	})
+	if err != nil {
+		return fmt.Errorf("save eval ticks: %w", err)
+	}
+	return nil
+}
+
+type stateChange struct {
+	ruleID, symbol string
+	active         bool
+}
+
+// apply runs one tick through the symbol's candles and rules. Callers hold
+// st.mu.
+func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []stateChange) {
+	prevPrice, hasPrev := st.cur[rule.PriceKey]
+	st.prev, st.cur = st.cur, st.prev
+	if st.cur == nil {
+		st.cur = make(rule.MapSnapshot, 4)
+	}
+	clear(st.cur)
+	st.series.update(t, st.cur)
+	st.cur[rule.PriceKey] = t.Price
+	st.last, st.hasTick = t.Time, true
+	st.dirty = true
+
+	var fired []*alert.Alert
+	var changed []stateChange
+	st.rules.visit(prevPrice, t.Price, hasPrev, func(ref *ruleRef) {
+		id := ref.rule.ID
+		// prev is nil before the first tick: no previous value, no crossing.
+		ok := ref.rule.Condition.Evaluate(st.cur, st.prev, nil)
+		switch {
+		case ok && !ref.active:
+			values := make(map[string]float64, 2)
+			ref.rule.Condition.Evaluate(st.cur, st.prev, values)
+			fired = append(fired, &alert.Alert{
+				UserID:      ref.rule.UserID,
+				RuleID:      id,
+				RuleName:    ref.rule.Name,
+				Symbol:      st.symbol,
+				TriggeredAt: t.Time.UTC(),
+				DetectedAt:  now().UTC(),
+				Values:      values,
+			})
+			ref.active = true
+			changed = append(changed, stateChange{id, st.symbol, true})
+		case !ok && ref.active:
+			ref.active = false
+			changed = append(changed, stateChange{id, st.symbol, false})
+		}
+	})
+	return fired, changed
+}
+
+func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols []*symbolState) error {
+	for _, a := range fired {
+		if err := alert.Insert(tx, a); err != nil {
+			return err
+		}
+	}
+	rs := tx.Bucket([]byte(StateBucket))
+	for _, c := range changed {
+		var err error
+		if c.active {
+			err = rs.Put(stateKey(c.ruleID, c.symbol), []byte{1})
+		} else {
+			err = rs.Delete(stateKey(c.ruleID, c.symbol))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	sb := tx.Bucket([]byte(SymbolBucket))
+	for _, st := range symbols {
+		if !st.dirty {
+			continue
+		}
+		data, err := json.Marshal(st.saved())
+		if err != nil {
+			return err
+		}
+		if err := sb.Put([]byte(st.symbol), data); err != nil {
+			return err
+		}
+		st.dirty = false
+	}
+	return nil
+}
+
+// Flush saves the market state of symbols that ticked since the last save.
+// Rule state and alerts are saved on every change; this only keeps the
+// previous price fresh for crossings after a restart.
+func (s *Service) Flush() error {
+	s.mu.RLock()
+	all := make([]*symbolState, 0, len(s.symbols))
+	for _, st := range s.symbols {
+		all = append(all, st)
+	}
+	s.mu.RUnlock()
+	type item struct {
+		sym  string
+		data []byte
+	}
+	var items []item
+	for _, st := range all {
+		st.mu.Lock()
+		if st.dirty {
+			data, err := json.Marshal(st.saved())
+			if err == nil {
+				items = append(items, item{st.symbol, data})
+				st.dirty = false
+			}
+		}
+		st.mu.Unlock()
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(SymbolBucket))
+		for _, it := range items {
+			if err := b.Put([]byte(it.sym), it.data); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+type savedSymbol struct {
+	Last   time.Time          `json:"last"`
+	Values map[string]float64 `json:"values"`
+	Series *savedSeries       `json:"series,omitempty"`
+}
+
+func (st *symbolState) saved() savedSymbol {
+	return savedSymbol{Last: st.last, Values: st.cur, Series: st.series.save()}
+}
+
+func (s *Service) loadSymbol(st *symbolState) {
+	_ = s.db.View(func(tx *bolt.Tx) error {
+		v := tx.Bucket([]byte(SymbolBucket)).Get([]byte(st.symbol))
+		if v == nil {
+			return nil
+		}
+		var saved savedSymbol
+		if err := json.Unmarshal(v, &saved); err != nil {
+			slog.Warn("bad saved symbol state", "symbol", st.symbol, "err", err)
+			return nil
+		}
+		st.last, st.hasTick = saved.Last, true
+		st.cur = saved.Values
+		st.series.restore(saved.Series)
+		return nil
+	})
+}
+
+// PreloadStates reads every active rule state in one pass, so loading
+// millions of rules at startup does not cost one read each. Call it before
+// replaying rules, and DonePreload after.
+func (s *Service) PreloadStates() error {
+	s.preloaded = map[string]bool{}
+	return s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(StateBucket)).ForEach(func(k, _ []byte) error {
+			s.preloaded[string(k)] = true
+			return nil
+		})
+	})
+}
+
+// DonePreload drops the startup state cache.
+func (s *Service) DonePreload() { s.preloaded = nil }
+
+func (s *Service) isActive(ruleID, sym string) bool {
+	if s.preloaded != nil {
+		return s.preloaded[string(stateKey(ruleID, sym))]
+	}
+	return s.loadActive(ruleID, sym)
+}
+
+func (s *Service) loadActive(ruleID, sym string) bool {
+	active := false
+	_ = s.db.View(func(tx *bolt.Tx) error {
+		active = tx.Bucket([]byte(StateBucket)).Get(stateKey(ruleID, sym)) != nil
+		return nil
+	})
+	return active
+}
+
+func stateKey(ruleID, sym string) []byte { return []byte(ruleID + "\x00" + sym) }
+
+// Stats reports index sizes, for health checks and the load test.
+func (s *Service) Stats() (symbols, rules int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, st := range s.symbols {
+		st.mu.Lock()
+		rules += st.rules.len()
+		st.mu.Unlock()
+	}
+	return len(s.symbols), rules
+}
