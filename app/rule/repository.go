@@ -2,8 +2,12 @@ package rule
 
 import (
 	"bytes"
+	"context"
+	"runtime"
+
 	"encoding/json"
 	"fmt"
+	"golang.org/x/sync/errgroup"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -92,18 +96,41 @@ func (r *Repository) Get(userID, ruleID string) (*Rule, error) {
 	return out, err
 }
 
-// All calls fn for every stored rule.
+// loadQueue bounds the stored rules read ahead of the decoders in All.
+const loadQueue = 1024
+
+// All calls fn for every stored rule. Rules are decoded on every core, so
+// fn is called concurrently and must be safe for that: at millions of rules
+// decoding is most of the restart time.
 func (r *Repository) All(fn func(*Rule)) error {
-	return r.db.View(func(tx *bolt.Tx) error {
-		return tx.Bucket([]byte(Bucket)).ForEach(func(_, v []byte) error {
-			rl, err := decode(v)
-			if err != nil {
-				return err
-			}
-			fn(rl)
-			return nil
+	raw := make(chan []byte, loadQueue)
+	g, ctx := errgroup.WithContext(context.Background())
+	g.Go(func() error {
+		defer close(raw)
+		return r.db.View(func(tx *bolt.Tx) error {
+			return tx.Bucket([]byte(Bucket)).ForEach(func(_, v []byte) error {
+				select {
+				case raw <- bytes.Clone(v): // v is only valid inside the transaction
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
 		})
 	})
+	for range runtime.GOMAXPROCS(0) {
+		g.Go(func() error {
+			for v := range raw {
+				rl, err := decode(v)
+				if err != nil {
+					return err
+				}
+				fn(rl)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
 }
 
 func decode(v []byte) (*Rule, error) {
@@ -120,4 +147,21 @@ func decode(v []byte) (*Rule, error) {
 	}
 	rl.Condition = cond
 	return &rl, nil
+}
+
+// SaveAll writes rules in one transaction, for bulk loads.
+func (r *Repository) SaveAll(rules []*Rule) error {
+	return r.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(Bucket))
+		for _, rl := range rules {
+			data, err := json.Marshal(rl)
+			if err != nil {
+				return err
+			}
+			if err := b.Put(key(rl.UserID, rl.ID), data); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

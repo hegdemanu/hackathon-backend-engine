@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hegdemanu/hackathon-backend/internal/apperr"
@@ -40,16 +41,18 @@ func NewService(repo *Repository) *Service { return &Service{repo: repo} }
 // Subscribe registers l for rule changes.
 func (s *Service) Subscribe(l Listener) { s.listeners = append(s.listeners, l) }
 
-// Load replays every stored rule to the listeners, at startup.
+// Load replays every stored rule to the listeners, at startup, from every
+// core at once: listeners must be safe for concurrent RuleAdded calls, as
+// they are for API requests.
 func (s *Service) Load() (int, error) {
-	n := 0
+	var n atomic.Int64
 	err := s.repo.All(func(r *Rule) {
-		n++
+		n.Add(1)
 		for _, l := range s.listeners {
 			l.RuleAdded(r)
 		}
 	})
-	return n, err
+	return int(n.Load()), err
 }
 
 type createRequest struct {
