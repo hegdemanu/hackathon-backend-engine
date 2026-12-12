@@ -3,11 +3,13 @@
 package stream
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -486,7 +488,17 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 	return fired, changed
 }
 
+// persist saves alerts, rule state and market state in tx. Alerts and rule
+// state are written in key order: bbolt inserts into a sorted page, so a
+// burst of keys in random order moves memory on every put, which is most of
+// the cost of an alert storm.
 func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols []*symbolState) error {
+	slices.SortStableFunc(fired, func(a, b *alert.Alert) int {
+		return cmp.Or(strings.Compare(a.UserID, b.UserID), a.DetectedAt.Compare(b.DetectedAt))
+	})
+	slices.SortStableFunc(changed, func(a, b stateChange) int {
+		return cmp.Or(strings.Compare(a.ruleID, b.ruleID), strings.Compare(a.symbol, b.symbol))
+	})
 	for _, a := range fired {
 		if err := alert.Insert(tx, a); err != nil {
 			return err

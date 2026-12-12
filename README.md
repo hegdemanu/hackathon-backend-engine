@@ -88,8 +88,11 @@ Cost, then, depends on instruments, not on users or rules: one credit per symbol
 | | |
 | --- | --- |
 | memory | about 940 bytes per rule (900 MiB for 1M rules) |
-| throughput | about 18,000 ticks/s at full load (200 rules per symbol) |
-| latency at 4,000 ticks/s | p50 0.24 ms, p99 5 ms, from tick received to alerts saved |
+| throughput | about 395,000 ticks/s at full load (20k users, 2k symbols); grows with cores: 140k at 1, 395k at 4 |
+| latency at 5,000 ticks/s | p50 0.2 ms, p99 10 ms, from tick received to alerts saved (1M users, 5k symbols) |
+| hot symbol | 10% of all rules on one symbol: p99 8 ms (`--hot-share 0.1`) |
+| alert storm | one tick fires 100,000 users' rules: all saved in 0.68 s (`--storm-users 100000`) |
+| restart | 1M rules indexed and served 9 s after start (`seed --db x.db --rules 1000000`, then `serve`) |
 
 For a billion users with 5 rules each, the run projects about 4.3 TiB of rule index and, if every symbol ticked once a second, about 1,300 nodes like this one, with symbols sharded across nodes by consistent hashing. Nothing in a node reads another symbol's state, so nodes share nothing and the engine runs unchanged on each one. These are projections from measured numbers, not a billion-user run.
 

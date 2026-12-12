@@ -34,6 +34,8 @@ type Config struct {
 	Shards       int     // tick workers, as in serve
 	Rate         float64 // ticks per second to offer; 0 is as fast as possible
 	Volatility   float64 // largest relative price move per tick
+	HotShare     float64 // fraction of all rules on one symbol, 0 for none
+	StormUsers   int     // users whose rule one tick fires at once, 0 to skip
 }
 
 // Report is the outcome of a run.
@@ -48,6 +50,8 @@ type Report struct {
 	Elapsed       time.Duration
 	Alerts        int
 	P50, P99, Max time.Duration
+	StormAlerts   int           // alerts saved by the storm tick
+	StormLatency  time.Duration // storm tick received to all its alerts saved
 }
 
 // TicksPerSecond is the measured throughput.
@@ -68,6 +72,9 @@ var templates = []string{
 	`{"symbols":["%s"],"condition":{"all":[{"left":{"price":{}},"op":"gt","right":{"value":%g}},{"left":{"price":{}},"op":"lt","right":{"indicator":{"name":"sma","interval":"1min","time_period":20}}}]}}`,
 	`{"symbols":["%s"],"condition":{"any":[{"left":{"price":{}},"op":"crosses_below","right":{"value":%g}},{"left":{"indicator":{"name":"rsi","interval":"5min","time_period":14}},"op":"lt","right":{"value":30}}]}}`,
 }
+
+// hotSymbol is the index of the symbol that gets HotShare of the rules.
+const hotSymbol = 0
 
 // flushEvery is how often the run saves market state, as the server does.
 const flushEvery = time.Second
@@ -95,20 +102,13 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		return nil, err
 	}
 
-	// One observer for the whole run, set before Start: ticks of the
-	// warm-up count down warm, measured ticks record their latency.
-	var warm, done sync.WaitGroup
-	var measuring atomic.Bool
-	lat := make([]time.Duration, cfg.Ticks)
-	var seen atomic.Int64
-	svc.Observe(func(d time.Duration) {
-		if !measuring.Load() {
-			warm.Done()
-			return
-		}
-		lat[seen.Add(1)-1] = d
-		done.Done()
-	})
+	// One observer for the whole run, set before Start; each phase points
+	// it at its own handler.
+	var sink atomic.Pointer[func(time.Duration)]
+	setSink := func(fn func(time.Duration)) { sink.Store(&fn) }
+	svc.Observe(func(d time.Duration) { (*sink.Load())(d) })
+	var warm sync.WaitGroup
+	setSink(func(time.Duration) { warm.Done() })
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -127,8 +127,14 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	warm.Wait()
 	rep.WarmupAlerts = countAlerts(db)
 
+	lat := make([]time.Duration, cfg.Ticks)
+	var seen atomic.Int64
+	var done sync.WaitGroup
 	done.Add(cfg.Ticks)
-	measuring.Store(true)
+	setSink(func(d time.Duration) {
+		lat[seen.Add(1)-1] = d
+		done.Done()
+	})
 
 	var offered atomic.Int64
 	var producers sync.WaitGroup
@@ -157,7 +163,50 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 
 	sort.Slice(lat, func(a, b int) bool { return lat[a] < lat[b] })
 	rep.P50, rep.P99, rep.Max = lat[len(lat)/2], lat[len(lat)*99/100], lat[len(lat)-1]
+
+	if cfg.StormUsers > 0 {
+		if err := storm(ctx, svc, db, cfg.StormUsers, setSink, rep); err != nil {
+			return nil, err
+		}
+	}
 	return rep, nil
+}
+
+// Storm parameters: every storm rule crosses above stormLevel, and the
+// storm symbol ticks from just below it to just above it.
+const (
+	stormSymbol = "EVAL:STORM"
+	stormLevel  = 100.0
+	stormBelow  = 99.0
+	stormAbove  = 101.0
+	stormRule   = `{"symbols":["%s"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":%g}}}`
+)
+
+// storm gives n users a rule on one symbol and then sends the one tick that
+// fires all of them, measuring how long until every alert is saved.
+func storm(ctx context.Context, svc *stream.Service, db *bolt.DB, n int, setSink func(func(time.Duration)), rep *Report) error {
+	body := []byte(fmt.Sprintf(stormRule, stormSymbol, stormLevel))
+	for u := range n {
+		r, err := rule.Parse(fmt.Sprintf("storm-%d", u), bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		r.ID = fmt.Sprintf("storm-r-%d", u)
+		svc.RuleAdded(r)
+	}
+	at := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	tick := func(price float64) time.Duration {
+		got := make(chan time.Duration, 1)
+		setSink(func(d time.Duration) { got <- d })
+		at = at.Add(time.Second)
+		svc.Submit(ctx, stream.Tick{Symbol: stormSymbol, Price: price, Time: at, Received: time.Now()})
+		return <-got
+	}
+	tick(stormBelow) // gives the crossing its previous price
+	before := countAlerts(db)
+	rep.StormLatency = tick(stormAbove)
+	rep.StormAlerts = countAlerts(db) - before
+	return nil
 }
 
 func buildIndex(svc *stream.Service, cfg Config, syms []string, rep *Report) error {
@@ -169,7 +218,11 @@ func buildIndex(svc *stream.Service, cfg Config, syms []string, rep *Report) err
 	for u := 0; u < cfg.Users; u++ {
 		uid := fmt.Sprintf("user-%d", u)
 		for k := 0; k < cfg.RulesPerUser; k++ {
-			body := fmt.Sprintf(templates[rng.IntN(len(templates))], syms[rng.IntN(len(syms))], 90+rng.Float64()*20)
+			sym := syms[rng.IntN(len(syms))]
+			if rng.Float64() < cfg.HotShare {
+				sym = syms[hotSymbol]
+			}
+			body := fmt.Sprintf(templates[rng.IntN(len(templates))], sym, 90+rng.Float64()*20)
 			r, err := rule.Parse(uid, bytes.NewReader([]byte(body)))
 			if err != nil {
 				return err
