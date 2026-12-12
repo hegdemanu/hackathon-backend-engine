@@ -51,21 +51,18 @@ func (o operandRef) resolve(v Values) (float64, bool) {
 }
 
 // Compile turns c into a program. slot returns the index in Values of an
-// operand key; Compile calls it once per non-constant operand. buf is reused
-// for the program when it has room, so a caller can keep a small program in
-// the same allocation as the object that owns it.
-func (c *Condition) Compile(slot func(key string) int, buf Program) Program {
-	p := buf[:0]
+// operand key; Compile calls it once per non-constant operand.
+func (c *Condition) Compile(slot func(key string) int) Program {
+	return c.CompileAppend(nil, slot)
+}
+
+// CompileAppend compiles c onto the end of p and returns the extended slice,
+// so many programs can share one contiguous arena. The new program is
+// p[len(p):] of the result.
+func (c *Condition) CompileAppend(p Program, slot func(key string) int) Program {
 	c.compile(&p, slot)
 	return p
 }
-
-// InlineInstrs is how many instructions fit the buffer callers keep inline:
-// a comparison, or all/any of up to three comparisons, the common shapes.
-const InlineInstrs = 4
-
-// InlineProgram is a buffer for Compile that lives inside its owner.
-type InlineProgram [InlineInstrs]instr
 
 func (c *Condition) compile(p *Program, slot func(string) int) {
 	at := len(*p)

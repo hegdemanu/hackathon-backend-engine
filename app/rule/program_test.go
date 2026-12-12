@@ -52,7 +52,7 @@ func TestProgramMatchesTree(t *testing.T) {
 				slots[key] = len(slots)
 			}
 			return slots[key]
-		}, nil)
+		})
 		for range 20 {
 			cur, curMap := randomValues(rng, slots)
 			prev, prevMap := randomValues(rng, slots)
