@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"math"
 	"sort"
@@ -57,8 +56,7 @@ type Tick struct {
 type Service struct {
 	db *bolt.DB
 
-	mu      sync.RWMutex
-	symbols map[string]*symbolState
+	symbols *symbolTable
 
 	changed chan struct{} // signalled when the set of live symbols changes
 	now     func() time.Time
@@ -110,7 +108,7 @@ type ruleRef struct {
 func NewService(db *bolt.DB) *Service {
 	return &Service{
 		db:      db,
-		symbols: make(map[string]*symbolState),
+		symbols: newSymbolTable(),
 		changed: make(chan struct{}, 1),
 		now:     time.Now,
 		commit:  newCommitter(db),
@@ -141,19 +139,18 @@ func (s *Service) RuleAdded(r *rule.Rule) {
 func (s *Service) RuleDeleted(r *rule.Rule) {
 	emptied := false
 	for _, sym := range r.Symbols {
-		s.mu.Lock()
-		st := s.symbols[sym]
-		if st != nil {
-			st.mu.Lock()
-			st.rules.remove(r.ID)
-			if st.rules.len() == 0 && !strings.HasPrefix(sym, EvalPrefix) {
-				// Keep EVAL state: tick order must survive rule churn.
-				delete(s.symbols, sym)
-				emptied = true
+		s.symbols.update(sym, func(st *symbolState) bool {
+			if st == nil {
+				return false
 			}
-			st.mu.Unlock()
-		}
-		s.mu.Unlock()
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			st.rules.remove(r.ID)
+			// Keep EVAL state: tick order must survive rule churn.
+			remove := st.rules.len() == 0 && !strings.HasPrefix(sym, EvalPrefix)
+			emptied = emptied || remove
+			return remove
+		})
 	}
 	// A write the committer has not saved yet can still put a state key back
 	// after this. Such a key names a rule that no longer exists, so nothing
@@ -232,12 +229,10 @@ func (s *Service) Changed() <-chan struct{} { return s.changed }
 
 // LiveSymbols returns the symbols that need prices from the WebSocket.
 func (s *Service) LiveSymbols() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]string, 0, len(s.symbols))
-	for sym := range s.symbols {
-		if !strings.HasPrefix(sym, EvalPrefix) {
-			out = append(out, sym)
+	var out []string
+	for _, st := range s.symbols.all() {
+		if !strings.HasPrefix(st.symbol, EvalPrefix) {
+			out = append(out, st.symbol)
 		}
 	}
 	sort.Strings(out)
@@ -246,28 +241,14 @@ func (s *Service) LiveSymbols() []string {
 
 // state returns the symbol's state, loading or creating it.
 func (s *Service) state(sym string) (*symbolState, bool) {
-	s.mu.RLock()
-	st := s.symbols[sym]
-	s.mu.RUnlock()
-	if st != nil {
-		return st, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if st = s.symbols[sym]; st != nil {
-		return st, false
-	}
-	st = &symbolState{symbol: sym, rules: newRuleSet(), series: newSeriesSet()}
-	s.loadSymbol(st)
-	s.symbols[sym] = st
-	return st, true
+	return s.symbols.getOrCreate(sym, func() *symbolState {
+		st := &symbolState{symbol: sym, rules: newRuleSet(), series: newSeriesSet()}
+		s.loadSymbol(st)
+		return st
+	})
 }
 
-func (s *Service) lookup(sym string) *symbolState {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.symbols[sym]
-}
+func (s *Service) lookup(sym string) *symbolState { return s.symbols.get(sym) }
 
 // Ingest applies one live tick. Ticks older than the symbol's last tick are
 // dropped: the provider can resend after a reconnect. Every tick is reported
@@ -380,10 +361,8 @@ func (s *Service) Wait() { s.workers.Wait() }
 // worker's queue is full. It gives up when ctx ends, since the workers stop
 // then too.
 func (s *Service) Submit(ctx context.Context, t Tick) {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(t.Symbol))
 	select {
-	case s.shards[h.Sum32()%uint32(len(s.shards))] <- t:
+	case s.shards[symbolHash(t.Symbol)%uint32(len(s.shards))] <- t:
 	case <-ctx.Done():
 	}
 }
@@ -547,12 +526,7 @@ func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols [
 // previous price fresh for crossings after a restart. It goes through the
 // committer, after the alerts and rule state of the same ticks.
 func (s *Service) Flush() error {
-	s.mu.RLock()
-	all := make([]*symbolState, 0, len(s.symbols))
-	for _, st := range s.symbols {
-		all = append(all, st)
-	}
-	s.mu.RUnlock()
+	all := s.symbols.all()
 	type item struct {
 		sym  string
 		data []byte
@@ -647,12 +621,11 @@ func stateKey(ruleID, sym string) []byte { return []byte(ruleID + "\x00" + sym) 
 
 // Stats reports index sizes, for health checks and the load test.
 func (s *Service) Stats() (symbols, rules int) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, st := range s.symbols {
+	all := s.symbols.all()
+	for _, st := range all {
 		st.mu.Lock()
 		rules += st.rules.len()
 		st.mu.Unlock()
 	}
-	return len(s.symbols), rules
+	return len(all), rules
 }
