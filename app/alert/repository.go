@@ -5,9 +5,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -56,7 +58,21 @@ func Insert(tx *bolt.Tx, a *Alert) error {
 	if err != nil {
 		return err
 	}
-	return b.Put(binary.BigEndian.AppendUint64(timeKey(a.UserID, a.DetectedAt), seq), data)
+	if err := b.Put(binary.BigEndian.AppendUint64(timeKey(a.UserID, a.DetectedAt), seq), data); err != nil {
+		return err
+	}
+	tx.OnCommit(func() { fired(a) })
+	return nil
+}
+
+// fired records a committed alert. It runs only after the transaction
+// commits, so a rolled-back or retried batch is never counted twice. One
+// line per alert is debug level: at scale alerts outnumber what a log
+// pipeline should carry, and the per-minute stats line has the count.
+func fired(a *Alert) {
+	obs.AlertsFired.Inc()
+	slog.Debug("alert fired", "alert_id", a.ID, "user_id", a.UserID, "rule_id", a.RuleID,
+		"symbol", a.Symbol, "triggered_at", a.TriggeredAt, "detect_lag_ms", a.DetectedAt.Sub(a.TriggeredAt).Milliseconds())
 }
 
 type stored struct {

@@ -2,9 +2,11 @@
 package cmd
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	"github.com/spf13/cobra"
 )
 
@@ -16,6 +18,10 @@ var root = &cobra.Command{
 
 // Execute runs the command line.
 func Execute() error {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	level, err := obs.ParseLevel(os.Getenv(envLogLevel))
+	if err != nil {
+		return fmt.Errorf("%s: %w", envLogLevel, err)
+	}
+	slog.SetDefault(obs.NewLogger(os.Stdout, level))
 	return root.Execute()
 }

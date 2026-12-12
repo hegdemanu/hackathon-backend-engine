@@ -8,6 +8,7 @@ primary_region = "fra"
 [env]
   DB_PATH = "/data/alertengine.db"
   PORT = "8080"
+  ADMIN_PORT = "9091"
 
 [mounts]
   source = "data"
@@ -25,3 +26,10 @@ primary_region = "fra"
     method = "GET"
     path = "/healthz"
     timeout = "2s"
+
+# Fly scrapes this over its private network and charts it in its managed
+# Grafana (fly-metrics.net). The admin port is not in http_service, so it
+# is never public; `fly proxy 9091` reaches it from a laptop.
+[metrics]
+  port = 9091
+  path = "/metrics"

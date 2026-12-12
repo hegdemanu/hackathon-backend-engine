@@ -12,11 +12,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hegdemanu/hackathon-backend/app/alert"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
 	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 	bolt "go.etcd.io/bbolt"
 )
@@ -61,10 +63,12 @@ type Service struct {
 	changed chan struct{} // signalled when the set of live symbols changes
 	now     func() time.Time
 
-	shards  []chan Tick         // live ticks, partitioned by symbol
-	commit  *committer          // the one writer of live ticks' alerts and state
-	workers sync.WaitGroup      // shard workers and the committer
-	observe func(time.Duration) // optional: receive-to-saved latency of a tick
+	shards     []chan Tick         // live ticks, partitioned by symbol
+	shardTicks []shardCounter      // ticks processed per shard, for metrics
+	lastTick   atomic.Int64        // unix nanos of the last live tick processed
+	commit     *committer          // the one writer of live ticks' alerts and state
+	workers    sync.WaitGroup      // shard workers and the committer
+	observe    func(time.Duration) // optional: receive-to-saved latency of a tick
 
 	preloaded map[string]bool // active rule states read in one pass at startup
 
@@ -164,6 +168,7 @@ func (s *Service) RuleDeleted(r *rule.Rule) {
 		return nil
 	})
 	if err != nil {
+		obs.StoreErrors.WithLabelValues(obs.OpDeleteState).Inc()
 		slog.Error("delete rule state", "rule", r.ID, "err", err)
 	}
 	if emptied {
@@ -318,9 +323,11 @@ func (s *Service) Sync() error {
 func (s *Service) Start(ctx context.Context, n int, flushEvery time.Duration) {
 	var producers sync.WaitGroup
 	s.shards = make([]chan Tick, n)
+	s.shardTicks = make([]shardCounter, n)
 	for i := range s.shards {
 		ch := make(chan Tick, shardBuffer)
 		s.shards[i] = ch
+		processed := &s.shardTicks[i].n
 		producers.Go(func() {
 			for {
 				select {
@@ -328,6 +335,10 @@ func (s *Service) Start(ctx context.Context, n int, flushEvery time.Duration) {
 					return
 				case t := <-ch:
 					s.Ingest(t)
+					processed.Add(1)
+					if !t.Received.IsZero() {
+						s.lastTick.Store(t.Received.UnixNano())
+					}
 				}
 			}
 		})
@@ -336,9 +347,7 @@ func (s *Service) Start(ctx context.Context, n int, flushEvery time.Duration) {
 	s.workers.Go(s.commit.run)
 	s.workers.Go(func() {
 		producers.Wait()
-		if err := s.Flush(); err != nil {
-			slog.Error("final flush", "err", err)
-		}
+		s.flushOrLog()
 		s.commit.close()
 	})
 }
@@ -352,10 +361,15 @@ func (s *Service) runFlusher(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := s.Flush(); err != nil {
-				slog.Error("flush", "err", err)
-			}
+			s.flushOrLog()
 		}
+	}
+}
+
+func (s *Service) flushOrLog() {
+	if err := s.Flush(); err != nil {
+		obs.StoreErrors.WithLabelValues(obs.OpFlush).Inc()
+		slog.Error("flush", "err", err)
 	}
 }
 
@@ -439,6 +453,7 @@ func (s *Service) IngestBatch(ticks []Tick) error {
 		return persist(tx, fired, changed, locked)
 	})
 	if err != nil {
+		obs.StoreErrors.WithLabelValues(obs.OpEvalTicks).Inc()
 		return fmt.Errorf("save eval ticks: %w", err)
 	}
 	return nil

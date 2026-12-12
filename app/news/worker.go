@@ -11,6 +11,7 @@ import (
 
 	"github.com/hegdemanu/hackathon-backend/app/alert"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 )
 
@@ -108,6 +109,7 @@ func (w *Worker) RuleDeleted(r *rule.Rule) {
 	}
 	w.mu.Unlock()
 	if err := w.repo.delete(r.ID); err != nil {
+		obs.StoreErrors.WithLabelValues(obs.OpNewsState).Inc()
 		slog.Error("delete news state", "rule", r.ID, "err", err)
 	}
 }

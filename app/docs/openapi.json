@@ -344,6 +344,19 @@
         }
       }
     },
+    "/readyz": {
+      "get": {
+        "summary": "Readiness: the store answers and the market WebSocket is connected; reports the last live tick's age",
+        "responses": {
+          "200": {
+            "description": "Ready"
+          },
+          "503": {
+            "description": "Not ready; checks says which dependency failed"
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "summary": "This document",

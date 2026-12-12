@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hegdemanu/hackathon-backend/internal/clock"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 )
 
 // Limiter spends at most perMinute credits per wall-clock minute, which is
@@ -35,14 +36,19 @@ func NewLimiter(perMinute, reserved int, clk clock.Clock) (*Limiter, error) {
 
 // Acquire blocks until one credit is available for ctx's priority or ctx ends.
 func (l *Limiter) Acquire(ctx context.Context) error {
+	p := priorityOf(ctx)
 	limit := l.perMinute
-	if priorityOf(ctx) == Background {
+	if p == Background {
 		limit -= l.reserved
 	}
-	for {
+	for waited := false; ; waited = true {
 		wait, ok := l.take(limit)
 		if ok {
+			obs.CreditsSpent.WithLabelValues(p.String()).Inc()
 			return nil
+		}
+		if !waited {
+			obs.CreditWaits.WithLabelValues(p.String()).Inc()
 		}
 		select {
 		case <-ctx.Done():
@@ -76,6 +82,9 @@ func (l *Limiter) Exhaust() {
 	l.minute = l.clock.Now().Truncate(time.Minute)
 	l.used = l.perMinute
 }
+
+// PerMinute is the whole budget per wall-clock minute.
+func (l *Limiter) PerMinute() int { return l.perMinute }
 
 // Used reports credits spent in the current minute.
 func (l *Limiter) Used() int {

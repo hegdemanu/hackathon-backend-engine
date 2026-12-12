@@ -16,6 +16,9 @@ go run . serve                  # :8080, database in ./alertengine.db
 | `CREDITS_PER_MINUTE` | `610` | Twelve Data budget for the whole engine |
 | `INTERACTIVE_CREDITS` | `110` | credits a minute background work leaves for backtests and warm-up |
 | `TICK_SHARDS` | `64` | tick worker goroutines |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `ADMIN_PORT` | `9091` | private port for `/metrics` and pprof |
+| `PPROF_ENABLED` | `false` | serve `/debug/pprof/` on the admin port |
 
 `GET /openapi.json` describes every endpoint and the full rule schema. Docker: `docker build -t alertengine . && docker run -p 8080:8080 -v $PWD/data:/data -e TWELVEDATA_API_KEY=... alertengine`. `fly.toml` deploys it with a persistent volume.
 
@@ -90,6 +93,49 @@ Cost, then, depends on instruments, not on users or rules: one credit per symbol
 
 For a billion users with 5 rules each, the run projects about 4.3 TiB of rule index and, if every symbol ticked once a second, about 1,300 nodes like this one, with symbols sharded across nodes by consistent hashing. Nothing in a node reads another symbol's state, so nodes share nothing and the engine runs unchanged on each one. These are projections from measured numbers, not a billion-user run.
 
+## How to debug and watch it
+
+Every log line is one JSON object on stdout (`LOG_LEVEL=debug` adds one line per fired alert). HTTP requests carry an `X-Request-ID`: the caller's, or a generated one that is echoed back, and every line logged while serving that request has it as `request_id`.
+
+| Where | What |
+| --- | --- |
+| `GET /healthz` | liveness, uptime, version, stream symbols and rules. Fly's health check. It ignores dependencies, so a WebSocket blip never restarts the machine |
+| `GET /readyz` | 503 unless the store answers and the WebSocket is connected; shows `last_tick_age_seconds` without failing on it (stocks do not tick when markets are closed) |
+| `:9091/metrics` | Prometheus metrics, on the private admin port (`ADMIN_PORT`) |
+| `:9091/debug/pprof/` | Go profiles, only with `PPROF_ENABLED=true`; `go run . loadtest --pprof-addr localhost:6060` serves them during a load test |
+
+Log lines worth grepping: `websocket connected`, `websocket disconnected, reconnecting` (with session length and retry delay), `websocket subscriptions`, `twelve data credits used up` (a 429, with credits used this minute), `twelve data error`, `persist tick`, `flush`, `panic`. Once a minute `engine stats` sums up the last minute: ticks, alerts, credits spent, 429s, reconnects, store errors, deepest shard queue, WebSocket state, symbols, rules, goroutines.
+
+Main metrics, all prefixed `alertengine_`:
+
+| Metric | Meaning |
+| --- | --- |
+| `ticks_total{shard}` | ticks processed per shard worker; `rate()` is ticks/s, an uneven spread shows a hot symbol |
+| `shard_queue_depth{shard}` | ticks waiting; near 1024 means the disk or evaluator is the bottleneck |
+| `tick_eval_seconds` | histogram, tick received to alerts saved |
+| `alerts_fired_total` | alerts committed (counted on commit, so a rolled-back batch never counts) |
+| `credits_used_this_minute`, `credits_remaining_this_minute`, `credits_per_minute` | the limiter's current minute |
+| `credits_spent_total{priority}`, `credit_waits_total{priority}` | credits taken and calls that had to wait, interactive vs background |
+| `twelvedata_requests_total{endpoint,outcome}`, `twelvedata_rate_limited_total` | REST calls: ok, error, rate_limited, cache_hit |
+| `ws_connected`, `ws_reconnects_total`, `ws_subscribed_symbols`, `last_tick_timestamp_seconds` | market feed health |
+| `store_errors_total{op}` | failed bbolt transactions |
+| `http_requests_total{method,route,status}`, `http_request_duration_seconds{route}` | API traffic, by route template |
+| `uptime_seconds`, `build_info`, `go_*`, `process_*` | uptime, version and Go runtime (goroutines, GC, heap) |
+
+On Fly:
+
+```bash
+fly logs -a buoyant-pebble-180                        # live JSON logs
+fly logs -a buoyant-pebble-180 | grep '"engine stats"' # one summary a minute
+fly proxy 9091 -a buoyant-pebble-180 &                # then:
+curl -s localhost:9091/metrics | grep ^alertengine_
+curl -s https://buoyant-pebble-180.fly.dev/readyz
+```
+
+Fly scrapes `:9091/metrics` (see `[metrics]` in `fly.toml`) into its managed Prometheus; open Metrics in the Fly dashboard, or Grafana at fly-metrics.net, and query for example `sum(rate(alertengine_ticks_total[1m]))`, `histogram_quantile(0.99, rate(alertengine_tick_eval_seconds_bucket[5m]))` or `alertengine_credits_remaining_this_minute`. To profile on Fly, `fly secrets set PPROF_ENABLED=true`, then `go tool pprof http://localhost:9091/debug/pprof/profile` through the proxy.
+
+The tick path pays two atomic adds and one lock-free histogram observe per tick; shard counters are padded to a cache line, and queue depths, symbol counts and credits are read only when Prometheus scrapes. A load test with and without this instrumentation measured the same throughput within run-to-run noise.
+
 ## Layout
 
 ```
@@ -102,7 +148,9 @@ app/daily/           daily candles: backtests and the live daily worker
 app/news/            news event rules
 app/web/             trader UI, embedded
 app/alert/           alert storage and listing
+app/health/          /healthz and /readyz probes
 internal/twelvedata/ REST client, credit limiter, cache
+internal/obs/        metrics registry, request-id logging, stats line, admin listener
 ```
 
 A new operator is one entry in `operators` (`app/rule/condition.go`). A new operand is one entry in `operandParsers` (`app/rule/operand.go`): snapshots map operand keys to values, so nothing else changes. A new stream indicator is one entry in `constructors` (`app/indicator`).

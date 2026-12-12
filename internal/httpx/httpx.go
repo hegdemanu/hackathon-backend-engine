@@ -4,12 +4,14 @@ package httpx
 import (
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 )
 
 // Fail writes err as {"error": ...} with the status its kind maps to.
@@ -24,25 +26,66 @@ func Fail(c *gin.Context, err error) {
 	case apperr.KindUpstream:
 		status, msg = http.StatusBadGateway, err.Error()
 	default:
-		slog.Error("request failed", "path", c.FullPath(), "err", err)
+		slog.ErrorContext(c.Request.Context(), "request failed", "path", c.FullPath(), obs.KeyErr, err)
 	}
 	c.AbortWithStatusJSON(status, gin.H{"error": msg})
 }
 
-// Logger logs one line per request.
+// HeaderRequestID carries the request id in and out.
+const HeaderRequestID = "X-Request-ID"
+
+// maxRequestIDLen bounds a caller-supplied request id.
+const maxRequestIDLen = 128
+
+// unmatchedRoute labels requests that hit no route, which keeps the route
+// label bounded whatever paths clients try.
+const unmatchedRoute = "unmatched"
+
+// RequestID reuses the caller's X-Request-ID or makes one, echoes it in the
+// response and puts it in the request context, so every slog *Context call
+// made while serving the request logs it.
+func RequestID() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.GetHeader(HeaderRequestID)
+		if id == "" || len(id) > maxRequestIDLen {
+			id = obs.NewRequestID()
+		}
+		c.Header(HeaderRequestID, id)
+		c.Request = c.Request.WithContext(obs.WithRequestID(c.Request.Context(), id))
+		c.Next()
+	}
+}
+
+// Logger logs one line per request, with its request id.
 func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		slog.Info("http", "method", c.Request.Method, "path", c.Request.URL.Path,
-			"status", c.Writer.Status(), "dur_ms", time.Since(start).Milliseconds())
+		slog.InfoContext(c.Request.Context(), "http", "method", c.Request.Method, "path", c.Request.URL.Path,
+			"route", c.FullPath(), "status", c.Writer.Status(), "dur_ms", time.Since(start).Milliseconds(),
+			"client_ip", c.ClientIP())
+	}
+}
+
+// Metrics counts requests and times them by route template, never by raw
+// path, so ids in URLs do not create new series.
+func Metrics() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		route := c.FullPath()
+		if route == "" {
+			route = unmatchedRoute
+		}
+		obs.HTTPRequests.WithLabelValues(c.Request.Method, route, strconv.Itoa(c.Writer.Status())).Inc()
+		obs.HTTPDuration.WithLabelValues(route).Observe(time.Since(start).Seconds())
 	}
 }
 
 // Recovery turns a panic into a JSON 500.
 func Recovery() gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, rec any) {
-		slog.Error("panic", "path", c.Request.URL.Path, "panic", rec)
+		slog.ErrorContext(c.Request.Context(), "panic", "path", c.Request.URL.Path, "panic", rec)
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 	})
 }

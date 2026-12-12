@@ -6,9 +6,11 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 )
 
 // Twelve Data WebSocket protocol.
@@ -42,6 +44,31 @@ type Feed struct {
 	svc    *Service
 	url    string
 	apiKey string
+
+	connected atomic.Bool  // a session is open
+	since     atomic.Int64 // unix nanos of the last connect or disconnect
+}
+
+// FeedStatus is the WebSocket state reported by /readyz.
+type FeedStatus struct {
+	Connected bool
+	Since     time.Time // when it last connected or disconnected
+}
+
+// Status reports whether the feed is connected and since when.
+func (f *Feed) Status() FeedStatus {
+	return FeedStatus{Connected: f.connected.Load(), Since: time.Unix(0, f.since.Load())}
+}
+
+func (f *Feed) setConnected(up bool) {
+	f.connected.Store(up)
+	f.since.Store(time.Now().UnixNano())
+	if up {
+		obs.WSConnected.Set(1)
+		return
+	}
+	obs.WSConnected.Set(0)
+	obs.WSSubscribed.Set(0)
 }
 
 // NewFeed returns a WebSocket feed for svc.
@@ -52,16 +79,21 @@ func NewFeed(svc *Service, url, apiKey string) *Feed {
 // Run connects and reconnects until ctx ends.
 func (f *Feed) Run(ctx context.Context) {
 	backoff := minBackoff
+	f.since.Store(time.Now().UnixNano())
 	for ctx.Err() == nil {
 		start := time.Now()
 		err := f.session(ctx)
+		f.setConnected(false)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(start) > stableAfter {
+		lasted := time.Since(start)
+		if lasted > stableAfter {
 			backoff = minBackoff
 		}
-		slog.Warn("websocket disconnected, reconnecting", "err", err, "in", backoff)
+		obs.WSReconnects.Inc()
+		slog.Warn("websocket disconnected, reconnecting", obs.KeyErr, err,
+			"session", lasted.Round(time.Millisecond).String(), "retry_in", backoff.String())
 		select {
 		case <-ctx.Done():
 			return
@@ -91,6 +123,7 @@ func (f *Feed) session(ctx context.Context) error {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(readLimitBytes)
+	f.setConnected(true)
 	slog.Info("websocket connected")
 
 	subscribed := map[string]bool{}
@@ -117,6 +150,10 @@ func (f *Feed) session(ctx context.Context) error {
 			return err
 		}
 		subscribed = want
+		obs.WSSubscribed.Set(float64(len(subscribed)))
+		if len(add)+len(drop) > 0 {
+			slog.Info("websocket subscriptions", "added", len(add), "dropped", len(drop), "total", len(subscribed))
+		}
 		return nil
 	}
 	if err := reconcile(); err != nil {

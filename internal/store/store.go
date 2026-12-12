@@ -30,3 +30,11 @@ func Open(path string, buckets ...string) (*bolt.DB, error) {
 	}
 	return db, nil
 }
+
+// Pinger checks that a database answers, for readiness probes.
+type Pinger struct{ DB *bolt.DB }
+
+// Ping runs an empty read transaction; it fails once the database is closed.
+func (p Pinger) Ping() error {
+	return p.DB.View(func(*bolt.Tx) error { return nil })
+}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hegdemanu/hackathon-backend/internal/clock"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -90,6 +91,7 @@ func (e *APIError) Error() string { return fmt.Sprintf("twelve data %d: %s", e.C
 func (c *Client) Get(ctx context.Context, endpoint string, params map[string]string) ([]byte, error) {
 	k := cacheKey(endpoint, params)
 	if body, ok := c.cached(k); ok {
+		obs.TDRequests.WithLabelValues(endpoint, obs.OutcomeCacheHit).Inc()
 		return body, nil
 	}
 	flight := strconv.Itoa(int(priorityOf(ctx))) + "|" + k
@@ -167,7 +169,10 @@ func (c *Client) fetch(ctx context.Context, endpoint string, params map[string]s
 		}
 		_ = json.Unmarshal(body, &status)
 		if resp.StatusCode == http.StatusTooManyRequests || status.Code == http.StatusTooManyRequests {
-			slog.Warn("twelve data credits used up, waiting for the next minute", "endpoint", endpoint)
+			obs.TDRequests.WithLabelValues(endpoint, obs.OutcomeRateLimited).Inc()
+			obs.TDRateLimited.Inc()
+			slog.WarnContext(ctx, "twelve data credits used up, waiting for the next minute",
+				"endpoint", endpoint, "attempt", attempt+1, "credits_used", c.limiter.Used(), "credits_per_minute", c.limiter.PerMinute())
 			c.limiter.Exhaust()
 			continue
 		}
@@ -176,8 +181,11 @@ func (c *Client) fetch(ctx context.Context, endpoint string, params map[string]s
 			if code == 0 {
 				code = resp.StatusCode
 			}
+			obs.TDRequests.WithLabelValues(endpoint, obs.OutcomeError).Inc()
+			slog.WarnContext(ctx, "twelve data error", "endpoint", endpoint, "code", code, "message", status.Message)
 			return nil, &APIError{Code: code, Message: status.Message}
 		}
+		obs.TDRequests.WithLabelValues(endpoint, obs.OutcomeOK).Inc()
 		return body, nil
 	}
 	return nil, &APIError{Code: http.StatusTooManyRequests, Message: "credits used up after retries"}

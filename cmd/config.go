@@ -17,6 +17,9 @@ const (
 	envCreditsPerMin = "CREDITS_PER_MINUTE"
 	envInteractive   = "INTERACTIVE_CREDITS"
 	envTickShards    = "TICK_SHARDS"
+	envLogLevel      = "LOG_LEVEL"
+	envAdminPort     = "ADMIN_PORT"
+	envPprof         = "PPROF_ENABLED"
 )
 
 // config is everything serve needs from the environment.
@@ -35,6 +38,9 @@ type config struct {
 	FlushEvery        time.Duration
 	ShutdownTimeout   time.Duration
 	ReadHeaderTimeout time.Duration
+	AdminPort         string // serves /metrics, and pprof when Pprof is set
+	Pprof             bool
+	StatsEvery        time.Duration
 }
 
 // Defaults.
@@ -58,6 +64,11 @@ const (
 	defaultNewsEvery         = 5 * time.Minute
 	defaultShutdownTimeout   = 10 * time.Second
 	defaultReadHeaderTimeout = 10 * time.Second
+	// The admin port is not in fly.toml's http_service, so it is reachable
+	// only inside Fly's private network: Fly's metrics scraper, fly proxy.
+	defaultAdminPort = "9091"
+	// One stats log line a minute: enough to read an incident from fly logs.
+	defaultStatsEvery = time.Minute
 )
 
 func loadConfig() (config, error) {
@@ -73,8 +84,13 @@ func loadConfig() (config, error) {
 		FlushEvery:        defaultFlushEvery,
 		ShutdownTimeout:   defaultShutdownTimeout,
 		ReadHeaderTimeout: defaultReadHeaderTimeout,
+		AdminPort:         env(envAdminPort, defaultAdminPort),
+		StatsEvery:        defaultStatsEvery,
 	}
 	var err error
+	if cfg.Pprof, err = envBool(envPprof); err != nil {
+		return cfg, err
+	}
 	if cfg.CreditsPerMinute, err = envInt(envCreditsPerMin, defaultCreditsPerMinute); err != nil {
 		return cfg, err
 	}
@@ -92,6 +108,19 @@ func env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envBool reads a strconv.ParseBool value; unset is false.
+func envBool(key string) (bool, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false, got %q", key, v)
+	}
+	return b, nil
 }
 
 func envInt(key string, def int) (int, error) {

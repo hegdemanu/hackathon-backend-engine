@@ -2,18 +2,21 @@ package cmd
 
 import (
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
 	"runtime"
 	"runtime/pprof"
 
 	"github.com/hegdemanu/hackathon-backend/internal/loadtest"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	"github.com/spf13/cobra"
 )
 
 func init() {
 	var cfg loadtest.Config
 	var target float64
-	var cpuprofile string
+	var cpuprofile, pprofAddr string
 	c := &cobra.Command{
 		Use:   "loadtest",
 		Short: "Measure the stream evaluator at scale and project to a target user count",
@@ -28,6 +31,9 @@ func init() {
 					return err
 				}
 				defer pprof.StopCPUProfile()
+			}
+			if pprofAddr != "" {
+				go servePprof(pprofAddr)
 			}
 			rep, err := loadtest.Run(cmd.Context(), cfg)
 			if err != nil {
@@ -48,7 +54,17 @@ func init() {
 	f.Float64Var(&cfg.Volatility, "volatility", 0.001, "largest relative price move per tick")
 	f.Float64Var(&target, "target-users", 1e9, "user count to project to")
 	f.StringVar(&cpuprofile, "cpuprofile", "", "write a CPU profile here")
+	f.StringVar(&pprofAddr, "pprof-addr", "", "serve /debug/pprof/ and /metrics here during the run, e.g. localhost:6060")
 	root.AddCommand(c)
+}
+
+// servePprof exposes live profiles while the load test runs, for
+// `go tool pprof http://<addr>/debug/pprof/profile` or the heap.
+func servePprof(addr string) {
+	srv := &http.Server{Addr: addr, Handler: obs.AdminHandler(true), ReadHeaderTimeout: defaultReadHeaderTimeout}
+	if err := srv.ListenAndServe(); err != nil {
+		slog.Error("pprof listener", obs.KeyErr, err)
+	}
 }
 
 func printReport(r *loadtest.Report, p loadtest.Projection) {

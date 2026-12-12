@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -99,6 +100,7 @@ func (c *committer) commit(batch []write) {
 	for _, w := range batch {
 		err := c.db.Update(w.apply)
 		if err != nil {
+			obs.StoreErrors.WithLabelValues(obs.OpPersistTick).Inc()
 			slog.Error("save stream state", "err", err)
 		}
 		c.finish([]write{w}, err)

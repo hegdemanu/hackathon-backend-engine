@@ -9,17 +9,20 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/app/alert"
 	"github.com/hegdemanu/hackathon-backend/app/daily"
 	"github.com/hegdemanu/hackathon-backend/app/docs"
+	"github.com/hegdemanu/hackathon-backend/app/health"
 	"github.com/hegdemanu/hackathon-backend/app/news"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
 	"github.com/hegdemanu/hackathon-backend/app/stream"
 	"github.com/hegdemanu/hackathon-backend/app/web"
 	"github.com/hegdemanu/hackathon-backend/internal/clock"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
+	"github.com/hegdemanu/hackathon-backend/internal/obs"
 	"github.com/hegdemanu/hackathon-backend/internal/store"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 	"github.com/spf13/cobra"
@@ -34,7 +37,10 @@ func init() {
   DB_PATH               database file (default alertengine.db)
   TWELVEDATA_API_KEY    Twelve Data key (required for live data)
   CREDITS_PER_MINUTE    Twelve Data credit budget (default 610)
-  INTERACTIVE_CREDITS   credits a minute kept for backtests and warm-up (default 110)`,
+  INTERACTIVE_CREDITS   credits a minute kept for backtests and warm-up (default 110)
+  LOG_LEVEL             debug, info, warn or error (default info)
+  ADMIN_PORT            private port for /metrics and pprof (default 9091)
+  PPROF_ENABLED         serve /debug/pprof/ on the admin port (default false)`,
 		RunE: serve,
 	})
 }
@@ -74,27 +80,41 @@ func serve(*cobra.Command, []string) error {
 	}
 	// Every background goroutine is joined before the deferred db.Close,
 	// so a shutdown never cuts a write short.
+	streamSvc.Observe(func(d time.Duration) { obs.TickLatency.Observe(d.Seconds()) })
 	streamSvc.Start(ctx, cfg.TickShards, cfg.FlushEvery)
 	defer streamSvc.Wait()
 	var background sync.WaitGroup
 	defer background.Wait()
 	defer stop()
+	var feed health.Feed // nil interface, not a nil *Feed, when the feed is off
 	if cfg.APIKey != "" {
+		f := stream.NewFeed(streamSvc, cfg.WSURL, cfg.APIKey)
+		feed = f
 		background.Go(func() { dailyWorker.Run(ctx) })
 		background.Go(func() { newsWorker.Run(ctx) })
-		background.Go(func() { stream.NewFeed(streamSvc, cfg.WSURL, cfg.APIKey).Run(ctx) })
+		background.Go(func() { f.Run(ctx) })
 	} else {
 		slog.Warn(envAPIKey + " is not set: no live stream, backtests will fail")
 	}
+	obs.WatchStream(streamSvc)
+	obs.WatchCredits(limiter)
+	background.Go(func() { obs.RunReporter(ctx, cfg.StatsEvery) })
 
+	probes := health.NewController(store.Pinger{DB: db}, streamSvc, feed)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router(rules, streamSvc, alert.NewRepository(db), daily.NewService(loader)),
+		Handler:           router(probes, rules, streamSvc, alert.NewRepository(db), daily.NewService(loader)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 	}
-	errc := make(chan error, 1)
+	admin := &http.Server{
+		Addr:              ":" + cfg.AdminPort,
+		Handler:           obs.AdminHandler(cfg.Pprof),
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+	}
+	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServe() }()
-	slog.Info("listening", "addr", srv.Addr)
+	go func() { errc <- admin.ListenAndServe() }()
+	slog.Info("listening", "addr", srv.Addr, "admin_addr", admin.Addr, "pprof", cfg.Pprof, "version", obs.Version)
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -104,7 +124,7 @@ func serve(*cobra.Command, []string) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	return errors.Join(srv.Shutdown(shutdown), admin.Shutdown(shutdown))
 }
 
 // loadRules rebuilds the stream index from the database at startup.
@@ -123,15 +143,13 @@ func loadRules(rules *rule.Service, streamSvc *stream.Service) error {
 }
 
 // router builds the HTTP API with an explicit middleware chain.
-func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service) *gin.Engine {
+// RequestID runs first so the logger, metrics and recovery all see the id.
+func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	r.Use(httpx.Recovery(), httpx.Logger(), httpx.ValidUserID())
+	r.Use(httpx.RequestID(), httpx.Logger(), httpx.Metrics(), httpx.Recovery(), httpx.ValidUserID())
 	r.NoRoute(httpx.NotFound)
-	r.GET("/healthz", func(c *gin.Context) {
-		symbols, n := streamSvc.Stats()
-		c.JSON(http.StatusOK, gin.H{"status": "ok", "stream_symbols": symbols, "stream_rules": n})
-	})
+	probes.Register(r)
 	docs.Register(r)
 	web.Register(r)
 	rule.NewController(rules).Register(r)

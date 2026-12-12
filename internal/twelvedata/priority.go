@@ -17,6 +17,14 @@ const (
 	Background
 )
 
+// String names p for logs and metric labels.
+func (p Priority) String() string {
+	if p == Background {
+		return "background"
+	}
+	return "interactive"
+}
+
 type priorityKey struct{}
 
 // WithPriority marks every call made with ctx as p.
