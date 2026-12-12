@@ -41,6 +41,7 @@ BBANDS_DAILY_PERIOD = 20
 # Price crossing a short daily SMA happens several times a month, which gives the
 # band operand alerts to show its value in; a band alone rarely has an edge.
 CROSS_SMA_PERIOD = 3
+EVAL_PREFIX = "EVAL:"
 P99 = 0.99
 
 
@@ -239,6 +240,7 @@ def run_contract(http, gates, rep, run_id):
             found = path
             break
     rep.gate("contract", "K-OPENAPI", bool(found), f"a machine-readable OpenAPI document is served ({found or 'none of ' + ', '.join(OPENAPI_PATHS)})")
+    run_eval_case(http, rep, run_id)
     run_daily_outputs(http, rep, run_id)
 
 
@@ -274,6 +276,29 @@ def daily_band_alerts(http, user, output):
     if not isinstance(alerts, list):
         return None
     return [(a.get("triggered_at"), sorted(numbers(a.get("values")))) for a in alerts]
+
+
+def run_eval_case(http, rep, run_id):
+    """EVAL: symbols exist only in the caller's ticks, so the engine must keep their spelling:
+    a rule on EVAL:QaMixed lists it as sent and hears ticks for exactly that symbol."""
+    user = f"qa-{run_id}-evalcase"
+    sym = f"{EVAL_PREFIX}Qa{run_id}Mixed"
+    shouted = EVAL_PREFIX + sym[len(EVAL_PREFIX):].upper()
+    st, body, _ = http.create(user, {"name": "eval case", "symbols": [sym],
+                                     "condition": {"left": {"price": {}}, "op": "crosses_above", "right": {"value": 100}}})
+    rid = body.get("rule_id") if isinstance(body, dict) else None
+    listed = [r.get("symbols") for r in (http.rules(user)[1] or {}).get("rules", []) if r.get("rule_id") == rid]
+    base = reference.base_time()
+    since = iso(datetime.now(timezone.utc))
+    http.ticks([{"symbol": shouted, "price": p, "timestamp": iso(base + timedelta(seconds=i))} for i, p in enumerate((99, 101))])
+    http.ticks([{"symbol": sym, "price": p, "timestamp": iso(base + timedelta(seconds=i))} for i, p in enumerate((99, 101))])
+    alerts = (http.alerts(user, since)[1] or {}).get("alerts", [])
+    ok = st == 201 and listed == [[sym]] and [a.get("symbol") for a in alerts] == [sym]
+    rep.gate("contract", "K-EVAL-CASE", ok,
+             f"EVAL: symbols keep their exact spelling: listed {listed}, alerts on {[a.get('symbol') for a in alerts]} "
+             f"(want [[{sym!r}]] and one alert on it, none from {shouted!r})")
+    if rid:
+        http.delete(user, rid)
 
 
 def run_daily_outputs(http, rep, run_id):

@@ -95,6 +95,7 @@ with a `1day` or a `1h` indicator, daily rules, `field` operands) must return `2
 | K-DEL-OTHER, K-DEL-404, K-BT-404 | another user cannot delete your rule (404, rule kept); unknown rules give 404 |
 | K-TICK-* | malformed eval ticks (not JSON, string price, no price, bad timestamp, no symbol) give `400 {"error"}` |
 | K-OPENAPI | an OpenAPI document is served, for AI agents |
+| K-EVAL-CASE | a rule on `EVAL:Qa…Mixed` is listed exactly as sent and fires on ticks for exactly that spelling, not on the upper-cased one |
 | K-OUTPUT-DAILY | backtest on AAPL of `price crosses_above sma(1day, 3)` and `bbands(1day) > 0`: without `output` the alerts (dates and values) equal those with `output: upper_band`, and there is at least one |
 | K-OUTPUT-HONOURED | the same rule with `output: middle_band` reports different band values: `output` is not ignored |
 
@@ -269,6 +270,24 @@ freeze): an append-only write path. Alerts and flag changes would go into one bu
 global sequence, in the same transaction to keep exactly once, with per-user reads served from an
 index built from it. State would be keyed by (symbol, rule), and symbol snapshots written less
 often than every batch.
+
+## Candidate branches (Dec 12, about 13:50 UTC, Mac)
+
+| Check | append-log 8224e55 | symbol-search b8012ea |
+| --- | --- | --- |
+| QA validation / ticks / latency (local build) | 41/41, 84/84, 4/4 | 41/41, 84/84, 4/4 |
+| QA contract (local build) | 20/22 | 20/22 |
+| `kill9.py` (exactly once across two kill -9) | 5/5 | not run |
+| Public validation, crud, Rust ticks | crud 5/5 | 8/8, 5/5, 5/5 |
+| G-SYMBOLS (the append-log thread's own Mac run) | x0.69, fail (engine branch x0.65 in the same session) | not run |
+| G-SYMBOLS-EVAL | x0.82 | not run |
+
+On both local builds, the only contract misses are K-OUTPUT-DAILY and K-OUTPUT-HONOURED. They need
+backtests, and the local engines ran without a Twelve Data key; the live engine passes both.
+K-EVAL-CASE passes on symbol-search. Ticks for `eur/usd` reach `EUR/USD` rules, `eval:x` becomes
+`EVAL:X` on rules and ticks alike, and duplicates that differ only in case collapse to one symbol.
+One risk: rules saved before this change keep their old spelling, because nothing re-normalises
+them on load.
 
 ## Real-world failure modes behind the cases
 

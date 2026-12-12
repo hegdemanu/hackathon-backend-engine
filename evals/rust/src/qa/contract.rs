@@ -37,6 +37,7 @@ const BBANDS_DAILY_PERIOD: u32 = 20;
 /// band operand alerts to show its value in; a band alone rarely has an edge.
 const CROSS_SMA_PERIOD: u32 = 3;
 const UPPER_BAND: &str = "upper_band";
+const EVAL_PREFIX: &str = "EVAL:";
 const MIDDLE_BAND: &str = "middle_band";
 
 /// One backtest alert reduced to what K-OUTPUT-* compare: its date and every number in its values.
@@ -294,7 +295,61 @@ pub fn run(api: &Api, gates: &Gates, run_id: &str, report: &mut Report) {
         ),
         Duration::ZERO,
     );
+    run_eval_case(api, run_id, report);
     run_daily_outputs(api, run_id, report);
+}
+
+/// EVAL: symbols exist only in the caller's ticks, so the engine must keep their spelling:
+/// a rule on `EVAL:Qa…Mixed` lists it as sent and hears ticks for exactly that symbol.
+fn run_eval_case(api: &Api, run_id: &str, report: &mut Report) {
+    let user = format!("qa-{run_id}-evalcase");
+    let symbol = format!("{EVAL_PREFIX}Qa{run_id}Mixed");
+    let shouted = format!(
+        "{EVAL_PREFIX}{}",
+        symbol[EVAL_PREFIX.len()..].to_uppercase()
+    );
+    let body = json!({
+        "name": "eval case",
+        "symbols": [symbol],
+        "condition": {"left": {"price": {}}, "op": "crosses_above", "right": {"value": LEVEL}},
+    });
+    let created = api.create_rule(&user, &body);
+    let rid = created.rule_id().filter(|_| created.status == HTTP_CREATED);
+    let listed: Vec<Value> = items(&api.list_rules(&user).body, RULES_KEY)
+        .into_iter()
+        .filter(|r| rid.is_some() && r.get("rule_id").and_then(Value::as_str) == rid.as_deref())
+        .filter_map(|r| r.get("symbols").cloned())
+        .collect();
+    let base = base_time();
+    let since = now_rfc3339();
+    let ticks = |sym: &str| -> Vec<Value> {
+        [BELOW, ABOVE]
+            .iter()
+            .enumerate()
+            .map(|(i, p)| json!({"symbol": sym, "price": p, "timestamp": offset_time(base, i as f64)}))
+            .collect()
+    };
+    api.post_ticks(&ticks(&shouted));
+    api.post_ticks(&ticks(&symbol));
+    let fired: Vec<String> = api
+        .alerts(&user, &since)
+        .iter()
+        .filter_map(|a| a.get("symbol").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let ok = rid.is_some() && listed == vec![json!([symbol])] && fired == vec![symbol.clone()];
+    report.add(
+        Section::QaContract,
+        "K-EVAL-CASE",
+        ok,
+        format!(
+            "EVAL: symbols keep their exact spelling: listed {listed:?}, alerts on {fired:?} \
+             (want [[{symbol:?}]] and one alert on it, none from {shouted:?})"
+        ),
+        Duration::ZERO,
+    );
+    if let Some(rid) = rid {
+        api.delete_rule(&user, &rid);
+    }
 }
 
 /// The brief: without `output` a multi-line indicator reads its first line, `upper_band` for bbands.
