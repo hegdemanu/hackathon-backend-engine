@@ -3,6 +3,7 @@ package rule
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -37,5 +38,13 @@ func TestInsertNeverOvershootsTheLimitUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	if saved != limit {
 		t.Fatalf("saved %d rules, want exactly the limit %d", saved, limit)
+	}
+}
+
+func TestStoredLowercaseSymbolsLoadInTickSpelling(t *testing.T) {
+	got := respell([]string{"btc/usd", "BTC/USD", " aapl ", "EVAL:mixedCase"})
+	want := []string{"BTC/USD", "AAPL", "EVAL:mixedCase"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

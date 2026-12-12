@@ -143,6 +143,7 @@ func decode(v []byte) (*Rule, error) {
 	if err := json.Unmarshal(v, &rl); err != nil {
 		return nil, fmt.Errorf("decode rule: %w", err)
 	}
+	rl.Symbols = respell(rl.Symbols)
 	if rl.Event != nil {
 		return &rl, nil
 	}
@@ -152,6 +153,22 @@ func decode(v []byte) (*Rule, error) {
 	}
 	rl.Condition = cond
 	return &rl, nil
+}
+
+// respell gives symbols saved before rules normalized them (any case) the
+// spelling ticks use now, so an old rule keeps matching. Upper case is the
+// provider's spelling; EVAL: symbols are kept as stored.
+func respell(symbols []string) []string {
+	out := symbols[:0]
+	seen := make(map[string]bool, len(symbols))
+	for _, sym := range symbols {
+		sym = NormalizeSymbol(sym, UpperCase{})
+		if !seen[sym] {
+			seen[sym] = true
+			out = append(out, sym)
+		}
+	}
+	return out
 }
 
 // SaveAll writes rules in one transaction, for bulk loads.
