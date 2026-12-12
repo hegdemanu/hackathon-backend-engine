@@ -36,6 +36,8 @@ Operators: `gt`, `gte`, `lt`, `lte` compare current values. `crosses_above` and 
 
 Intervals we test: `1min`, `5min`, `1h` on the stream, `1day` in daily rules. Others are up to you. For an unsupported interval the engine returns `400` with a reason.
 
+A rule that mixes stream intervals with `1day` indicators or `field` is up to you: accept it with semantics you document, or return `400` with a reason. Evals don't cover it, but we look at it in review: a crash or a silently wrong result costs points.
+
 ```json
 {
   "name": "EUR/USD above 1.085 with low RSI",
