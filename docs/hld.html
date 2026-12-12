@@ -97,9 +97,9 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:14px;border-top:1px solid
 <div class="fig"><b>256</b><span>locked parts in the symbol table: no global lock per tick</span></div>
 <div class="fig"><b>1 tx</b><span>alert and its flag always saved together</span></div>
 <div class="fig"><b>610</b><span>credits per minute, 110 kept for traders</span></div>
-<div class="fig"><b>36 ms</b><span>p99 tick to saved alert, 1M users at 5,000 ticks/s*</span></div>
+<div class="fig"><b>3.5 ms</b><span>p99 from a tick arriving to its alert saved on disk, with 1M users and 5,000 ticks/s*</span></div>
 </div>
-<p class="hint">*QA gate G-TARGET on the 12:30 UTC build (slot arrays), Mac, 4 cores. The README's Linux VM run: p99 10 ms. Hot symbol p99 25 ms; 100,000-alert storm exactly once, p99 8 ms; 1M rules serve 2.8 s after restart.</p>
+<p class="hint">*What it means: the engine holds 1 million users, each with one rule, on 5,000 symbols, and receives 5,000 price ticks a second (every symbol once a second). For each tick we time from the moment it arrives until every alert it causes is committed to bbolt. 99% of ticks finish within 3.5 ms (half within 23 µs). Measured by QA gate G-TARGET on the final build (1f35c2b), 4-vCPU Ubuntu VM. Same gate elsewhere: 3.0 ms on main before the speed-up (Linux), 2.2 ms on 8224e55 (Linux, an earlier run), 36 ms on the Mac’s Podman VM (12:30 UTC build). The brief’s bar is 1 s.</p>
 </header>
 
 <section id="arch"><div class="wrap">
@@ -533,7 +533,7 @@ curl -s https://buoyant-pebble-180.fly.dev/readyz
 <tr><td><b>JMeter</b></td><td>20 trader threads looping every endpoint, incl. rule create / get / delete</td><td>20 threads, capped 50 req/s</td><td>150 s (60 s ramp)</td><td>121 / ~128 / ~155 ms</td><td>0%</td><td><code>evals/load/jmeter/run.sh</code></td></tr>
 </tbody></table></div>
 <p><b>Exactly once under load:</b> every applied tick request produced exactly one alert, with zero duplicates (vegeta 5,045 / 5,045, k6 2,669 / 2,669, JMeter 992 / 992), including across two machine restarts mid-run.</p>
-<p class="mute">Caveat: one small shared machine over the internet, rates kept low on purpose because the same app serves the demo. The tick path at scale is measured in-process by the engine’s <code>loadtest</code> command and the QA profile gates: 1M users at 5,000 ticks/s, p99 36 ms (Mac) or 2.2 ms (Linux); a 100,000-user storm fired exactly once.</p>
+<p class="mute">Caveat: one small shared machine over the internet, rates kept low on purpose because the same app serves the demo. The tick path at scale is measured in-process by the engine’s <code>loadtest</code> command and the QA profile gates: 1M users at 5,000 ticks/s, p99 3.5 ms on the final build (Linux VM), 36 ms on the Mac’s Podman VM; a 100,000-user storm fired exactly once.</p>
 </div>
 </div></section>
 
@@ -667,7 +667,7 @@ document.getElementById('lv').innerHTML=[
  ['2 Stream','WebSocket prices, price rules, one alert per crossing, public URL','15','ok','Done: public evals pass; QA ticks gate 81/81 live','app/stream'],
  ['3 Restart','After kill -9: rules kept, no repeated alerts, stream back within 30 s','15','ok','Done: passes with a real SIGKILL; 1M rules serve in 2–9 s','bbolt, one tx per alert + flag'],
  ['4 Stream indicators','Candles from ticks, incremental sma/ema/rsi/macd/bbands/roc, warm-up, within 0.5% of the API','not published','ok','Done: matches the API within 0.0002%; FAQ semantics pinned by QA cases','app/stream/series.go, app/indicator'],
- ['5 Stream at scale','Hundreds of users, thousands of rules, per-symbol lookup, bounded memory, < 1 s','not published','ok','Done: G-TARGET p99 36 ms at 1M users and 5,000 ticks/s; hot symbol 25 ms; storm 100k alerts exactly once. G-SYMBOLS with writes x0.77 Linux, x0.69 Mac (see Known limits)','table.go, index.go, commit.go'],
+ ['5 Stream at scale','Hundreds of users, thousands of rules, per-symbol lookup, bounded memory, < 1 s','not published','ok','Done: G-TARGET p99 3.5 ms at 1M users and 5,000 ticks/s (Linux, final build; 36 ms on the Mac); hot symbol 3.3 ms Linux, 25 ms Mac; storm 100k alerts exactly once. G-SYMBOLS with writes x0.77 Linux, x0.69 Mac (see Known limits)','table.go, index.go, commit.go'],
  ['6 Fundamentals','field on any endpoint in daily rules','not published','ok','Done: field on any endpoint, compared with values or fields','app/rule/operand.go, app/daily'],
  ['7 Thousands of instruments','Daily rules for many users inside 610 credits, fresh data, wait on 429','not published','ok','Done: live daily worker, priority reserve, fake-API budget test','app/daily, internal/twelvedata'],
  ['8 News and earnings','earnings via field; one alert per fresh news item','not published','ok','Built: earnings via field; news rules fire once per release','app/news'],
@@ -742,8 +742,8 @@ const NEW=[
   ['G-CORES','throughput 1 → N cores ≥ 60% of linear','pass: x3.07 (77%)'],
   ['G-SYMBOLS / -EVAL','4x users on 4x symbols keeps ≥ 75% ticks/s','tick path passes (x0.90–0.96); with writes x0.77 on Linux (pass), x0.69 on the Mac (fail, bar x0.75)'],
   ['G-MEMORY','bytes per rule within x1.5 as rules grow 4x','pass: about 1,120 B/rule, flat'],
-  ['G-TARGET','1M users, 5,000 symbols, 5,000 ticks/s: p99 < 1 s, ≤ 2 KB/rule','pass: p99 36 ms'],
-  ['G-HOT / G-STORM','10% of rules on one symbol; 100k users cross on one tick','pass: p99 25 ms; 100,000 alerts exactly once, p99 8 ms'],
+  ['G-TARGET','1M users, 5,000 symbols, 5,000 ticks/s: p99 < 1 s, ≤ 2 KB/rule','pass: p99 3.5 ms Linux (final build), 3.0 ms Linux (main before speed-up), 36 ms Mac (12:30 UTC build)'],
+  ['G-HOT / G-STORM','10% of rules on one symbol; 100k users cross on one tick','pass: hot p99 3.3 ms Linux, 25 ms Mac; storm 100,000 alerts exactly once, p99 0.74 ms Linux, 8 ms Mac'],
   ['G-RESTART','1M rules: serving within 30 s','pass: 2.8 s (9.5 s on Linux with the alert index rebuild)'],
   ['kill9.py','exactly once across two kill -9 mid-stream','5/5 on staging'],
   ['K-EVAL-CASE','rule on EVAL:Qa…Mixed is listed as sent and fires only on that spelling','pass'],
