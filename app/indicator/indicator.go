@@ -150,12 +150,6 @@ var constructors = map[Name]definition{
 	},
 }
 
-// Supported reports whether name can be computed from ticks.
-func Supported(name Name) bool {
-	_, ok := constructors[name]
-	return ok
-}
-
 // SupportedNames lists the indicators computed from ticks, sorted.
 func SupportedNames() []string {
 	names := make([]string, 0, len(constructors))

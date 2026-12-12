@@ -36,6 +36,7 @@ export const DEMO = Object.freeze({
   liveSymbol: "BTC/USD",
   moveFraction: 0.0001, // fires when the price moves this fraction either way from the last known price
   priceDecimals: 2,
+  namePrefix: "Demo: ",
 });
 
 // Groups of conditions.
@@ -130,5 +131,9 @@ export const RULE_MODE = Object.freeze({
 });
 
 export const MIXED_RULE_WARNING = "This mixes intraday indicators with daily data (1day indicators or fundamentals). The engine runs a rule on one or the other, so pick one.";
+
+export const BACKTEST_UNAVAILABLE = "Couldn't load past daily candles for these symbols right now. Try again in a minute.";
+export const TICKS_UNAVAILABLE = "The engine didn't take the test ticks. Try again in a moment.";
+export const BACKTEST_SEEDED_NOTE = "A condition that was already true before the window started counts as still on, so it isn't a new alert. Live, a new alert fires on its first true tick.";
 
 export const FIRING_POLICY = "Fires each time the condition becomes true, then re-arms once it is false again.";

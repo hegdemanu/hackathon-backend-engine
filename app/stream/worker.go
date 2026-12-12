@@ -181,8 +181,13 @@ func (f *Feed) session(ctx context.Context) error {
 				return
 			}
 			var m wsMessage
-			if json.Unmarshal(data, &m) == nil {
-				msgs <- m
+			if json.Unmarshal(data, &m) != nil {
+				continue
+			}
+			select {
+			case msgs <- m:
+			case <-ctx.Done(): // the session ended: do not block on a full buffer
+				return
 			}
 		}
 	}()

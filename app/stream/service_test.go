@@ -175,3 +175,34 @@ func TestStreamIndicatorOnClosedCandles(t *testing.T) {
 		t.Fatalf("alerts = %+v, want one at the tick after the second candle closed", got)
 	}
 }
+
+func TestFailedBatchSaveLeavesRuleReadyToFire(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "db"))
+	svc := NewService(db)
+	svc.RuleAdded(newRule(t, "true", alwaysTrue))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.IngestBatch(ticks("EVAL:A", 9)); err == nil {
+		t.Fatal("want the store error")
+	}
+	st := svc.lookup("EVAL:A")
+	if i := st.rules.byID["true"]; st.rules.hot[i].active {
+		t.Fatal("rule is active though its alert was not saved; it would never fire")
+	}
+}
+
+func TestEvalTicksCannotFreezeARealSymbol(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "db"))
+	svc := NewService(db)
+	svc.now = func() time.Time { return t0 }
+	future := Tick{Symbol: "BTC/USD", Price: 1, Time: t0.Add(24 * time.Hour)}
+	if err := svc.IngestBatch([]Tick{future}); err == nil {
+		t.Fatal("a real symbol accepted a tick dated a day ahead")
+	}
+	future.Symbol = "EVAL:A"
+	if err := svc.IngestBatch([]Tick{future}); err != nil {
+		t.Fatalf("EVAL symbols run on tick time: %v", err)
+	}
+}

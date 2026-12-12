@@ -40,6 +40,11 @@ const (
 	warmRetryDelay = 10 * time.Second
 )
 
+// maxClockSkew is how far ahead of our clock an eval tick for a real symbol
+// may be dated. Real symbols run on the wall clock, and a tick far in the
+// future would make every live tick look out of order and freeze the symbol.
+const maxClockSkew = time.Minute
+
 // EvalPrefix marks symbols that only get ticks from POST /eval/ticks.
 const EvalPrefix = rule.EvalPrefix
 
@@ -295,6 +300,11 @@ func (s *Service) apply(t Tick) bool {
 	s.commit.enqueue(write{
 		apply:    func(tx *bolt.Tx) error { return persist(tx, fired, changed, nil) },
 		received: t.Received,
+		failed: func() {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			st.undo(changed)
+		},
 	})
 	return true
 }
@@ -402,6 +412,9 @@ func (s *Service) IngestBatch(ticks []Tick) error {
 		if math.IsNaN(t.Price) || math.IsInf(t.Price, 0) || t.Price <= 0 {
 			return apperr.Invalid("ticks[%d]: price must be a positive number", i)
 		}
+		if !strings.HasPrefix(t.Symbol, EvalPrefix) && t.Time.After(s.now().Add(maxClockSkew)) {
+			return apperr.Invalid("ticks[%d]: %s runs on the wall clock, so its timestamp cannot be in the future", i, t.Symbol)
+		}
 		if !seen[t.Symbol] {
 			seen[t.Symbol] = true
 			names = append(names, t.Symbol)
@@ -448,6 +461,9 @@ func (s *Service) IngestBatch(ticks []Tick) error {
 	})
 	if err != nil {
 		obs.StoreErrors.WithLabelValues(obs.OpEvalTicks).Inc()
+		for _, st := range locked {
+			st.undo(changed)
+		}
 		return fmt.Errorf("save eval ticks: %w", err)
 	}
 	return nil
@@ -549,6 +565,22 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 		}
 	})
 	return fired, changed
+}
+
+// undo puts back the rule flags that changed did not get saved: a rule
+// whose alert was lost is inactive again, so the next tick that meets it
+// fires. A flag a later tick already changed is left alone. Callers hold
+// st.mu.
+func (st *symbolState) undo(changed []stateChange) {
+	for i := len(changed) - 1; i >= 0; i-- {
+		c := changed[i]
+		if c.symbol != st.symbol {
+			continue
+		}
+		if j, ok := st.rules.byID[c.ruleID]; ok && st.rules.hot[j].active == c.active {
+			st.rules.hot[j].active = !c.active
+		}
+	}
 }
 
 // priceSlot is the price's index in a symbol's values; newSymbolState

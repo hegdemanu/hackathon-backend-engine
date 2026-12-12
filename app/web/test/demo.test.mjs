@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEMOS, usesEvalSymbols } from "../static/js/demo.js";
+import { DEMOS, isDemoRule, usesEvalSymbols } from "../static/js/demo.js";
 
 const byLabel = (prefix) => DEMOS.find((d) => d.label.startsWith(prefix));
 
@@ -21,4 +21,9 @@ test("the move demo brackets the last price on both sides", () => {
 test("only the test-ticks demo uses EVAL: symbols", () => {
   const evalDemos = DEMOS.filter((d) => usesEvalSymbols(d.build({ latestPrice: () => 1 })));
   assert.deepEqual(evalDemos.map((d) => d.label), ["Test ticks"]);
+});
+
+test("every demo rule is recognised as a demo, so Clear demo alerts finds it", () => {
+  for (const demo of DEMOS) assert.ok(isDemoRule(demo.build({ latestPrice: () => 1 })), demo.label);
+  assert.equal(isDemoRule({ name: "EUR/USD breaks 1.085" }), false);
 });
