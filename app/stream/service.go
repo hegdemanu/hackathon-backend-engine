@@ -553,8 +553,8 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 		switch {
 		case ok && !h.active:
 			r := rs.cold[i]
-			values := make(map[string]float64, 2)
-			r.Condition.Evaluate(st.snapshot(st.curV), st.snapshot(prevV), values)
+			values := make(map[string]float64, alertValuesHint)
+			rs.program(i).Record(st.curV, st.slotKey, values)
 			fired = append(fired, &alert.Alert{
 				UserID:      r.UserID,
 				RuleID:      r.ID,
@@ -589,6 +589,13 @@ func (st *symbolState) undo(changed []stateChange) {
 		}
 	}
 }
+
+// alertValuesHint sizes an alert's values map: most rules compare one
+// operand with a constant or with one other operand.
+const alertValuesHint = 2
+
+// slotKey returns the operand key of a value slot. Callers hold st.mu.
+func (st *symbolState) slotKey(slot int32) string { return st.keys[slot] }
 
 // priceSlot is the price's index in a symbol's values; newSymbolState
 // claims it first.

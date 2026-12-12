@@ -122,3 +122,29 @@ func pair(in *instr, v Values) Pair {
 	r, okR := in.right.resolve(v)
 	return Pair{Left: l, Right: r, OK: okL && okR}
 }
+
+// Record puts the current value of every non-constant operand of each
+// comparison that resolves on cur into values, under key(slot): the same
+// values Condition.Evaluate records, read from the compiled program and the
+// slot values instead of walking the rule's condition tree and building
+// snapshot maps. A firing rule's tree is a separate heap object per rule, so
+// at millions of rules reading it costs cache misses that grow with the heap.
+func (p Program) Record(cur Values, key func(slot int32) string, values map[string]float64) {
+	for i := range p {
+		in := &p[i]
+		if in.kind != instrCompare {
+			continue
+		}
+		l, okL := in.left.resolve(cur)
+		r, okR := in.right.resolve(cur)
+		if !okL || !okR {
+			continue
+		}
+		if in.left.slot != noSlot {
+			values[key(in.left.slot)] = l
+		}
+		if in.right.slot != noSlot {
+			values[key(in.right.slot)] = r
+		}
+	}
+}

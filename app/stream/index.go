@@ -140,8 +140,13 @@ func (rs *ruleSet) compact() {
 
 // eval decides rule i on the symbol's values.
 func (rs *ruleSet) eval(i int32, cur, prev rule.Values) bool {
+	return rs.program(i).Eval(cur, prev)
+}
+
+// program returns rule i's compiled condition.
+func (rs *ruleSet) program(i int32) rule.Program {
 	h := &rs.hot[i]
-	return rs.arena[h.progAt:h.progAt+h.progLen].Eval(cur, prev)
+	return rs.arena[h.progAt : h.progAt+h.progLen]
 }
 
 // visit calls fn for every rule whose state may change on a tick that moves
