@@ -50,6 +50,17 @@ type Tick struct {
 	Time   time.Time
 	// Received is when the engine got the tick, for latency metrics.
 	Received time.Time
+	// Minute is the provider's minute for a live price, which may be older
+	// than Time; zero for eval ticks, whose Time is their own clock.
+	Minute time.Time
+}
+
+// candleTime places the tick in its candles.
+func (t Tick) candleTime() time.Time {
+	if !t.Minute.IsZero() {
+		return t.Minute
+	}
+	return t.Time
 }
 
 // Service holds the symbol -> rules index and the per-symbol market state.
@@ -99,16 +110,8 @@ type symbolState struct {
 	prevV   rule.Values      // prev by slot
 	last    time.Time
 	hasTick bool
+	minute  time.Time // newest provider minute seen, to tell corrections apart
 	dirty   bool
-}
-
-type ruleRef struct {
-	rule      *rule.Rule
-	prog      rule.Program       // the condition compiled against its symbol's slots
-	progBuf   rule.InlineProgram // holds prog when it is small, next to the rest of the ref
-	active    bool               // the condition was true at the last tick
-	threshold float64            // for price-vs-constant rules, see ruleSet
-	indexed   bool
 }
 
 // NewService returns a stream service on db.
@@ -131,9 +134,7 @@ func (s *Service) RuleAdded(r *rule.Rule) {
 	for _, sym := range r.Symbols {
 		st, created := s.state(sym)
 		st.mu.Lock()
-		ref := &ruleRef{rule: r, active: s.isActive(r.ID, sym)}
-		ref.prog = r.Condition.Compile(st.slot, ref.progBuf[:])
-		st.rules.add(ref)
+		st.rules.add(r, s.isActive(r.ID, sym), st.slot)
 		st.series.require(r)
 		s.warmStale(st)
 		st.mu.Unlock()
@@ -207,6 +208,7 @@ func (s *Service) warmUp(st *symbolState, interval string) {
 			return
 		}
 		complete := st.series.warm(interval, bars, s.now())
+		st.refreshIndicators()
 		st.dirty = true
 		st.mu.Unlock()
 		if complete || attempt == warmAttempts {
@@ -279,6 +281,10 @@ func (s *Service) apply(t Tick) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.hasTick && t.Time.Before(st.last) {
+		return false
+	}
+	if st.isCorrection(t) {
+		st.correct(t)
 		return false
 	}
 	fired, changed := st.apply(t, s.now)
@@ -452,6 +458,48 @@ type stateChange struct {
 	active         bool
 }
 
+// isCorrection reports whether a live price is for an older minute than
+// the newest seen: the provider correcting a closed candle's close, not a
+// new price. Callers hold st.mu.
+func (st *symbolState) isCorrection(t Tick) bool {
+	return !t.Minute.IsZero() && t.Minute.Before(st.minute)
+}
+
+// correct applies a provider correction to the closed candles and their
+// indicators. It is not a tick: no rule is evaluated and the price is not
+// the symbol's latest. The corrected indicator values replace both the last
+// and the previous tick's, so the next tick cannot see a crossing that only
+// a correction made: indicators cross only on the tick that closes a
+// candle. Callers hold st.mu.
+func (st *symbolState) correct(t Tick) {
+	if st.series.correct(t.Minute, t.Price) {
+		st.refreshIndicators()
+	}
+}
+
+// refreshIndicators writes indicator values recomputed between ticks (a
+// correction or a warm-up) into the last and the previous tick's values.
+// The change then reads as no change on the next tick, so it cannot fake a
+// crossing: an indicator crosses only on the tick that closes a candle.
+// Callers hold st.mu.
+func (st *symbolState) refreshIndicators() {
+	if !st.hasTick {
+		return
+	}
+	if st.cur == nil {
+		st.cur = rule.MapSnapshot{}
+	}
+	updated := rule.MapSnapshot{}
+	st.series.values(updated)
+	for key, v := range updated {
+		st.cur[key] = v
+		if st.prev != nil {
+			st.prev[key] = v
+		}
+	}
+	st.dirty = true
+}
+
 // apply runs one tick through the symbol's candles and rules. Callers hold
 // st.mu.
 func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []stateChange) {
@@ -463,6 +511,9 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 	clear(st.cur)
 	st.series.update(t, st.cur)
 	st.cur[rule.PriceKey] = t.Price
+	if t.Minute.After(st.minute) {
+		st.minute = t.Minute
+	}
 	st.fillValues()
 	var prevV rule.Values // nil before the first tick: nothing crosses
 	if st.prev != nil {
@@ -473,27 +524,29 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 
 	var fired []*alert.Alert
 	var changed []stateChange
-	st.rules.visit(prevPrice, t.Price, hasPrev, func(ref *ruleRef) {
-		id := ref.rule.ID
-		ok := ref.prog.Eval(st.curV, prevV)
+	rs := st.rules
+	rs.visit(prevPrice, t.Price, hasPrev, func(i int32) {
+		ok := rs.eval(i, st.curV, prevV)
+		h := &rs.hot[i]
 		switch {
-		case ok && !ref.active:
+		case ok && !h.active:
+			r := rs.cold[i]
 			values := make(map[string]float64, 2)
-			ref.rule.Condition.Evaluate(st.cur, st.prev, values)
+			r.Condition.Evaluate(st.cur, st.prev, values)
 			fired = append(fired, &alert.Alert{
-				UserID:      ref.rule.UserID,
-				RuleID:      id,
-				RuleName:    ref.rule.Name,
+				UserID:      r.UserID,
+				RuleID:      r.ID,
+				RuleName:    r.Name,
 				Symbol:      st.symbol,
 				TriggeredAt: t.Time.UTC(),
 				DetectedAt:  now().UTC(),
 				Values:      values,
 			})
-			ref.active = true
-			changed = append(changed, stateChange{id, st.symbol, true})
-		case !ok && ref.active:
-			ref.active = false
-			changed = append(changed, stateChange{id, st.symbol, false})
+			h.active = true
+			changed = append(changed, stateChange{r.ID, st.symbol, true})
+		case !ok && h.active:
+			h.active = false
+			changed = append(changed, stateChange{rs.cold[i].ID, st.symbol, false})
 		}
 	})
 	return fired, changed
