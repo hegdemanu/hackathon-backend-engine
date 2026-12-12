@@ -1,0 +1,162 @@
+# QA gates: what "pass" means
+
+From now on a change passes only if **every gate below passes**. There is no partial credit: both
+runners exit non-zero on any failed gate, the same way the organisers score levels.
+
+| Runner | Command |
+| --- | --- |
+| Python (stdlib only) | `cd evals/qa && python3 run_qa.py --url URL` |
+| Rust (same cases, same gates) | `cd evals/rust && cargo run --release -- --url URL --qa` |
+| Scale design gates (local engine) | `python3 run_qa.py --url http://localhost:8080 --only scale` or Rust `--only qa-scale` |
+| Profile gate (Go toolchain) | `python3 evals/qa/profile_gate.py --engine-dir .` |
+| Public evals (organisers' checks) | `python3 evals/run_evals.py --url URL` and the Rust port, see [EVALS.md](EVALS.md) |
+
+Gate thresholds are data, not code: they are in [`evals/qa/qa_cases.json`](../evals/qa/qa_cases.json)
+under `"gates"` (written by `gen_cases.py`), so both runners always judge by the same numbers.
+
+## Where the cases come from
+
+`evals/qa/gen_cases.py` writes `qa_cases.json` from two sources:
+
+1. **Hand-written cases**, one per sentence of the brief that a hidden check could test: every
+   operator at and around equality, re-arming, first-tick behaviour, `all`/`any` at depth 4,
+   several symbols per rule, two users on the same rule, deleting a rule mid-stream, out-of-order
+   ticks, ticks sharing one timestamp, a 1000-tick batch, and indicators (`sma`, `ema`, `rsi`,
+   `roc`) on 1min and 5min candles built from ticks.
+2. **48 seeded random cases**: random price walks on 1 to 3 symbols, random conditions nested up
+   to depth 4 over every operator and every price-based indicator, sent in random batch sizes.
+   This is the brief's "other symbols, other operators, deeper nesting".
+
+Every expected alert comes from [`evals/qa/reference.py`](../evals/qa/reference.py), a small
+reference evaluator that implements the brief's semantics and nothing else. Indicator values may
+differ between implementations (EMA seeding, RSI smoothing), so the reference runs each case
+under two variants and **a case is kept only if both variants produce the same alerts**. No case
+depends on an implementation detail the brief leaves open.
+
+Regenerate with `python3 evals/qa/gen_cases.py` (same seed, same file).
+
+## The gates
+
+### Correctness: `ticks` (78 cases, 869 exact alerts)
+
+A case passes only if all of these hold:
+
+- every rule is created with `201` and a `rule_id`
+- every batch gets exactly the expected status; `200` bodies are exactly `{"accepted": N}`;
+  `400` bodies are exactly `{"error": "<reason of 10+ chars>"}`
+- reading `/alerts` **immediately** after the last POST returns exactly the expected multiset of
+  `(symbol, triggered_at)` per rule: no missing alert, no extra alert, no duplicate. `triggered_at`
+  must equal the firing tick's timestamp to the millisecond
+- every alert has all six fields, unique `alert_id`, and `detected_at >= triggered_at`
+
+### Correctness: `validation` (32 cases)
+
+Bad rules (unknown indicator, missing interval, unsupported interval, zero, negative or string
+`time_period`, string constant, missing `op` or `left`, empty condition, empty `all`/`any`, an
+invalid leaf four levels deep, malformed `symbols`, two operand kinds in one operand, `all` and
+`any` in one node, a condition that is an array, `GT` instead of `gt`, empty `field` path,
+non-JSON, a JSON array, truncated JSON, empty body) must return `400` with **exactly**
+`{"error": "<reason>"}`. Good rules (depth-5 nesting, every operator, every stream indicator on
+1min/5min/1h, `macd`, `bbands`, daily rules, `field` operands) must return `201` with a string
+`rule_id`.
+
+### Contract: `contract`
+
+| Gate | Pass means |
+| --- | --- |
+| K-CREATE, K-LIST-SHAPE, K-ROUNDTRIP | `201 {"rule_id"}`; `GET rules` is `{"rules": [...]}` with `rule_id, name, symbols, condition`; the listed condition equals what was posted |
+| K-ALERTS-SHAPE, K-TIME-FORMAT | `{"alerts": [...]}`, every field present, times are RFC 3339 UTC ending in `Z` |
+| K-ORDER, K-SINCE, K-SINCE-BAD | oldest first by `detected_at`; `since` filters by `detected_at`; an unparseable `since` is `400` with a reason |
+| K-TRIGGERED-EXACT | `triggered_at` is the tick's timestamp, not the time of detection |
+| K-DEL-OTHER, K-DEL-404, K-BT-404 | another user cannot delete your rule (404, rule kept); unknown rules give 404 |
+| K-TICK-* | malformed eval ticks (not JSON, string price, no price, bad timestamp, no symbol) give `400 {"error"}` |
+| K-OPENAPI | an OpenAPI document is served, for AI agents |
+
+### Latency: `latency`
+
+Budgets are on **engine time**: each p99 minus the round trip of the cheapest request (minimum of
+10 `GET /rules`), so the gate holds from any network.
+
+| Gate | Budget (p99, engine time) |
+| --- | --- |
+| L-TICK-1: single-tick `POST /eval/ticks` (rule check + persisted state) | 50 ms |
+| L-TICK-BATCH: tick batches from the cases (up to 1000 ticks) | 250 ms |
+| L-CREATE: `POST /rules` | 100 ms |
+| L-ALERTS: `GET /alerts` | 100 ms |
+
+### Design at scale: `scale` (black box, opt-in, run on a local engine)
+
+These prove the design is not the bottleneck without reading the code. Each creates thousands of
+rules over the public API, measures, then deletes them. Cost is read from the fastest of ten
+1000-tick batches before and after, because fsync jitter only ever adds time; a per-tick scan over
+2000 rules would add tens of microseconds per tick, far above the 10 µs budget.
+
+| Gate | Pass means |
+| --- | --- |
+| G-OTHER-SYMBOLS | after 2000 rules on 200 other symbols, a probe tick costs at most 10 µs more: a tick never looks at other symbols' rules |
+| G-SAME-SYMBOL | after 2000 price thresholds on the probe symbol that the price never reaches, a probe tick costs at most 10 µs more: the threshold index skips them instead of scanning |
+| G-FANOUT | one crossing tick on a symbol watched by 300 users yields exactly one alert per user, all saved before the `200` |
+
+### Design at scale: `profile_gate.py` (white box, Go toolchain)
+
+Runs the engine's own `loadtest` mode (in-process engine, the WebSocket feed's `Submit` path,
+real bbolt writes) and reads the CPU profile.
+
+| Gate | Pass means |
+| --- | --- |
+| G-CORES | throughput from 1 to N cores reaches at least 60% of linear: no global lock serialises ticks |
+| G-SYMBOLS | 4x users on 4x symbols (same rules per symbol) keeps at least 75% of the ticks/s: per-tick work depends on the tick's own symbol only, not on the user count |
+| G-MEMORY | bytes per rule stay within x1.5 as rules grow 4x: memory is linear and bounded |
+| G-PROFILE | no single engine function above 25% of CPU and lock waiting under 15%: time goes to the Go runtime, syscalls and storage, which is where it should saturate |
+| G-TARGET | Manu's target: 1,000,000 users on 5,000 symbols, ticks offered at 5,000/s (every symbol once a second): p99 tick-to-alert-saved under 1 s and at most 2 KB per rule |
+| G-HOT | the same with 10% of all rules on one hot symbol: p99 still under 1 s (needs `loadtest --hot-share`) |
+| G-STORM | 100,000 users cross one threshold on one tick: exactly 100,000 alerts saved, p99 under 1 s (needs `loadtest --storm-users`) |
+| G-RESTART | a database with 1,000,000 rules: `serve` answers `/healthz` with every rule loaded within 30 s (needs a `seed` command) |
+
+Gates whose engine hook is missing fail with a message naming the flag to add, so a missing
+feature never reads as a pass.
+
+A billion users is then a question of how many nodes, not of a rewrite: rules shard by symbol
+with no shared state between nodes, and these gates show one node is limited by cores, memory and
+disk, not by the code.
+
+## Latest results (Dec 12, about 11:00 to 11:30 UTC)
+
+| Target | validation | contract | ticks | latency | scale |
+| --- | --- | --- | --- | --- | --- |
+| Live engine, `buoyant-pebble-180.fly.dev` (from Dubai, ~500 ms round trip) | 32/32 | 19/19 | 78/78 | not judged (round trip over 25 ms) | not run (would add 4,300 rules to production) |
+| Local build of the 14:09 Dubai snapshot | 31/32 (QV06: a string `time_period` is accepted) | 19/19 | 78/78 | 4/4 (p99 engine time 5 to 9 ms) | 3/3 |
+
+Python and Rust agreed on every gate in both runs.
+
+`profile_gate.py` on the same snapshot (macOS, arm64): **G-CORES fails**. Throughput falls as
+cores are added (17.2k ticks/s at 1 core, 11.7k at 2, 4.6k at 4) with p99 rising from 4.4 s to
+18.8 s. The CPU profile shows bbolt fsync (`runtime.fcntl`, 17%) and waiting on condition
+variables (11%): ticks that fire or change state each commit their own transaction, and bbolt's
+single writer serialises them. G-SYMBOLS, G-MEMORY (977 bytes per rule, flat) and G-PROFILE
+pass. **G-TARGET fails**: with 1,000,000 rules and ticks offered at 5,000/s, p99 tick-to-saved is
+44 s (p50 29 s) because the snapshot sustains only about 3,000 ticks/s on 4 cores, so the queue
+grows without bound. Memory is fine at 920 bytes per rule. G-HOT, G-STORM and G-RESTART wait on
+the engine hooks listed above. macOS `F_FULLFSYNC` is much slower than Linux `fdatasync`, so judge the fix on Linux too.
+
+## Real-world failure modes behind the cases
+
+From Twelve Data's own docs and issue tracker, and from incidents at other alerting and trading
+platforms (sources in the linked pages):
+
+| Failure mode | How it is covered |
+| --- | --- |
+| Twelve Data WebSocket timestamps are whole UNIX seconds, so many ticks share one ([docs](https://twelvedata.com/docs/llms/websocket/ws-real-time-price.md)) | Q-ORD-03: ticks with the same timestamp apply in arrival order, each crossing counts |
+| Feeds resend or reorder after reconnects ([twelvedata-python #45](https://github.com/twelvedata/twelvedata-python/issues/45), [Coinbase sequence gaps](https://docs.cdp.coinbase.com/exchange/websocket-feed/overview)) | Q-ORD-01/02: out-of-order ticks rejected whole, state untouched |
+| Duplicate or lost alerts after a crash ([Stripe on idempotency](https://stripe.com/blog/idempotency)) | exact-multiset gates on every case; restart R01 to R03 in the public suites |
+| Flapping around a level spams alerts ([Prometheus `for`](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)) | Q-ARM-03: 50 alternations give exactly 25 alerts, as the brief's re-arm rule says |
+| Crossing semantics at equality and on the first tick ([TradingView alerts](https://www.tradingview.com/support/solutions/43000520149-about-tradingview-alerts/)) | Q-OP-03/04/07 |
+| Indicator warm-up and seeding differ between implementations ([TA-Lib unstable period](https://raw.githubusercontent.com/TA-Lib/ta-lib/main/include/ta_func.h)) | Q-IND-*: undefined until enough closed candles; variant filter on all random cases |
+| Thundering herd: one move fires many rules at once ([Robinhood, March 2020](https://newsroom.aboutrobinhood.com/an-update-from-robinhoods-founders/)) | G-FANOUT |
+| Hot symbols and per-tick scans over all rules | G-OTHER-SYMBOLS, G-SAME-SYMBOL, G-SYMBOLS |
+| GC pauses and unbounded memory in large Go caches ([Discord](https://discord.com/blog/why-discord-is-switching-from-go-to-rust), [Go GC guide](https://go.dev/doc/gc-guide)) | G-MEMORY, G-PROFILE, latency p99 budgets |
+| Error bodies agents cannot act on | exact `{"error": reason}` shape on every 400 |
+
+Not covered by a black-box gate yet (needs a fake Twelve Data server): HTTP 200 with
+`"status": "error"` bodies, 429 bursts and back-off, WebSocket subscription caps (1,500 symbols on
+the 610 plan), and outlier ticks.
