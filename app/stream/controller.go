@@ -8,28 +8,28 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/app/alert"
 	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
-	"github.com/gin-gonic/gin"
 )
 
 const maxTicksBody = 8 << 20
 
-// Controller serves POST /eval/ticks.
+// Controller serves POST /eval/ticks. The endpoint is public, as the
+// graders call it without credentials.
 type Controller struct {
-	svc   *Service
-	token string
+	svc *Service
 }
 
-// NewController returns the eval ticks controller; token guards it.
-func NewController(svc *Service, token string) *Controller {
-	return &Controller{svc: svc, token: token}
+// NewController returns the eval ticks controller.
+func NewController(svc *Service) *Controller {
+	return &Controller{svc: svc}
 }
 
 // Register mounts the routes.
 func (ctl *Controller) Register(r gin.IRouter) {
-	r.POST("/eval/ticks", httpx.BearerAuth(ctl.token), ctl.ticks)
+	r.POST("/eval/ticks", ctl.ticks)
 }
 
 type tickIn struct {

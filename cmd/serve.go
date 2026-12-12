@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/app/alert"
 	"github.com/hegdemanu/hackathon-backend/app/backtest"
 	"github.com/hegdemanu/hackathon-backend/app/docs"
@@ -17,7 +18,6 @@ import (
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/hegdemanu/hackathon-backend/internal/store"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/cobra"
 )
 
@@ -29,7 +29,6 @@ func init() {
   PORT                  HTTP port (default 8080)
   DB_PATH               database file (default alertengine.db)
   TWELVEDATA_API_KEY    Twelve Data key (required for live data)
-  EVAL_TOKEN            Bearer token for POST /eval/ticks
   CREDITS_PER_MINUTE    Twelve Data credit budget (default 610)`,
 		RunE: serve,
 	})
@@ -66,13 +65,10 @@ func serve(*cobra.Command, []string) error {
 	} else {
 		slog.Warn(envAPIKey + " is not set: no live stream, backtests will fail")
 	}
-	if cfg.EvalToken == "" {
-		slog.Warn(envEvalToken + " is not set: POST /eval/ticks rejects every request")
-	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router(rules, streamSvc, alert.NewRepository(db), backtest.NewService(td), cfg.EvalToken),
+		Handler:           router(rules, streamSvc, alert.NewRepository(db), backtest.NewService(td)),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 	}
 	errc := make(chan error, 1)
@@ -106,7 +102,7 @@ func loadRules(rules *rule.Service, streamSvc *stream.Service) error {
 }
 
 // router builds the HTTP API with an explicit middleware chain.
-func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *backtest.Service, evalToken string) *gin.Engine {
+func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *backtest.Service) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(httpx.Recovery(), httpx.Logger())
@@ -119,6 +115,6 @@ func router(rules *rule.Service, streamSvc *stream.Service, alerts *alert.Reposi
 	rule.NewController(rules).Register(r)
 	alert.NewController(alerts).Register(r)
 	backtest.NewController(rules, bt).Register(r)
-	stream.NewController(streamSvc, evalToken).Register(r)
+	stream.NewController(streamSvc).Register(r)
 	return r
 }

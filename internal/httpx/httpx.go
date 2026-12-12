@@ -2,14 +2,12 @@
 package httpx
 
 import (
-	"crypto/subtle"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
-	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 	"github.com/gin-gonic/gin"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 )
 
 // Fail writes err as {"error": ...} with the status its kind maps to.
@@ -21,8 +19,6 @@ func Fail(c *gin.Context, err error) {
 		status, msg = http.StatusBadRequest, err.Error()
 	case apperr.KindNotFound:
 		status, msg = http.StatusNotFound, err.Error()
-	case apperr.KindUnauthorized:
-		status, msg = http.StatusUnauthorized, err.Error()
 	case apperr.KindUpstream:
 		status, msg = http.StatusBadGateway, err.Error()
 	default:
@@ -47,18 +43,6 @@ func Recovery() gin.HandlerFunc {
 		slog.Error("panic", "path", c.Request.URL.Path, "panic", rec)
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 	})
-}
-
-// BearerAuth rejects requests without "Authorization: Bearer <token>".
-func BearerAuth(token string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		got, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-		if !ok || token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			Fail(c, apperr.Unauthorized("missing or wrong Authorization: Bearer <token>"))
-			return
-		}
-		c.Next()
-	}
 }
 
 // NotFound answers unknown routes in JSON.

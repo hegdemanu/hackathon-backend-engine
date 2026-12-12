@@ -14,7 +14,6 @@ const (
 	envAPIKey        = "TWELVEDATA_API_KEY"
 	envRESTURL       = "TWELVEDATA_URL"
 	envWSURL         = "TWELVEDATA_WS_URL"
-	envEvalToken     = "EVAL_TOKEN"
 	envCreditsPerMin = "CREDITS_PER_MINUTE"
 	envTickShards    = "TICK_SHARDS"
 )
@@ -26,7 +25,6 @@ type config struct {
 	APIKey            string
 	RESTURL           string
 	WSURL             string
-	EvalToken         string
 	CreditsPerMinute  int
 	TickShards        int
 	CacheTTL          time.Duration
@@ -58,7 +56,6 @@ func loadConfig() (config, error) {
 		APIKey:            env(envAPIKey, ""),
 		RESTURL:           env(envRESTURL, defaultRESTURL),
 		WSURL:             env(envWSURL, defaultWSURL),
-		EvalToken:         env(envEvalToken, ""),
 		CacheTTL:          defaultCacheTTL,
 		FlushEvery:        defaultFlushEvery,
 		ShutdownTimeout:   defaultShutdownTimeout,

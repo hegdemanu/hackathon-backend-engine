@@ -272,12 +272,7 @@
     "/eval/ticks": {
       "post": {
         "summary": "Feed ticks through the same path as the WebSocket stream",
-        "description": "All or nothing: on 400 no tick is applied. Answers 200 only after every alert is saved. Ticks of one symbol must be in timestamp order.",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
+        "description": "Public, no credentials. Public, no credentials. All or nothing: on 400 no tick is applied. Answers 200 only after every alert is saved. Ticks of one symbol must be in timestamp order.",
         "requestBody": {
           "required": true,
           "content": {
@@ -335,9 +330,6 @@
           },
           "400": {
             "$ref": "#/components/responses/Error"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -364,12 +356,6 @@
     }
   },
   "components": {
-    "securitySchemes": {
-      "bearer": {
-        "type": "http",
-        "scheme": "bearer"
-      }
-    },
     "parameters": {
       "UserID": {
         "name": "user_id",

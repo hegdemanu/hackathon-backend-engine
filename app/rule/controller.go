@@ -3,8 +3,8 @@ package rule
 import (
 	"net/http"
 
-	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/gin-gonic/gin"
+	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 )
 
 // Controller serves the rules API.

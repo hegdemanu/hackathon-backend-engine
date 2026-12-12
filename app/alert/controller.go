@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
-	"github.com/gin-gonic/gin"
 )
 
 const (

@@ -14,7 +14,6 @@ type Kind int
 const (
 	KindInvalid Kind = iota + 1
 	KindNotFound
-	KindUnauthorized
 	KindUpstream
 )
 
@@ -34,11 +33,6 @@ func Invalid(format string, args ...any) error {
 // NotFound reports a missing resource.
 func NotFound(format string, args ...any) error {
 	return &Error{Kind: KindNotFound, Msg: fmt.Sprintf(format, args...)}
-}
-
-// Unauthorized reports missing or wrong credentials.
-func Unauthorized(format string, args ...any) error {
-	return &Error{Kind: KindUnauthorized, Msg: fmt.Sprintf(format, args...)}
 }
 
 // Upstream reports a failure of the market data provider.

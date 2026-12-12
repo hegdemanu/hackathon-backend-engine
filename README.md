@@ -6,7 +6,6 @@ Traders describe market events as rules. The engine checks them on every tick fr
 
 ```bash
 export TWELVEDATA_API_KEY=...   # required for live data and backtests
-export EVAL_TOKEN=...           # Bearer token for POST /eval/ticks; unset = every request is 401
 go run . serve                  # :8080, database in ./alertengine.db
 ```
 
