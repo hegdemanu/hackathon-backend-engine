@@ -169,6 +169,33 @@ contract 21/21, ticks 81/81.
 | G-RESTART | pass: serving with 1,000,000 rules after 2.3 s |
 | G-PROFILE | pass: hottest engine function 7.5%, lock waiting 3.9% |
 
+### Rerun on compiled rule programs (engine 3a4aa7c, Dec 12, about 12:00 UTC)
+
+| Gate | Result |
+| --- | --- |
+| G-CORES | **borderline fail**: 313.8k, 541.2k, 730.3k ticks/s (x2.33, 58%). Runs 8x longer gave x2.3 to x2.8 (58 to 71%); the 1-core figure alone swings 240k to 306k between runs on this Mac (6 performance and 4 efficiency cores). Judge it on Linux too |
+| G-SYMBOLS | **fail**: 730k to 469k ticks/s (x0.64) |
+| G-MEMORY | pass: 1,189 to 1,190 bytes per rule |
+| G-TARGET | pass: p99 14.8 ms, 1,163 bytes per rule |
+| G-HOT | pass: p99 17.9 ms |
+| G-STORM | pass: exactly once, p99 8.7 ms |
+| G-RESTART | pass: 2.3 s |
+| G-PROFILE | pass: hottest engine function 1.9%, lock waiting 6.0% |
+
+**G-SYMBOLS is the code's memory layout, not the hardware.** `cachebench/` (run it with
+`cd evals/qa/cachebench && GOMAXPROCS=1 go run . -layout scattered -symbols 2000`, then `8000`,
+then `-layout arena`) does the same per-tick work as the load test: 50 threshold checks on a random
+symbol, with 1,190 bytes per rule kept on the heap.
+
+| Layout | 2,000 symbols | 8,000 symbols | Ratio |
+| --- | --- | --- | --- |
+| scattered: each rule its own heap object, like the engine's `[]*ruleRef` | 123 MiB, 409 to 429 ns/tick | 492 MiB, 551 to 556 ns/tick | x0.76 |
+| arena: a symbol's hot fields in one contiguous slice, same heap as ballast | 126 MiB, 222 ns/tick | 506 MiB, 226 ns/tick | x0.98 |
+| engine, 1 core, load test | 114 MiB, 244k ticks/s | 455 MiB, 184k ticks/s | x0.75 |
+
+The engine matches the scattered layout exactly. The same heap costs nothing when a symbol's hot
+bytes sit together, so the gate stays at x0.75 and the fix is a per-symbol contiguous arena.
+
 ## Real-world failure modes behind the cases
 
 From Twelve Data's own docs and issue tracker, and from incidents at other alerting and trading
