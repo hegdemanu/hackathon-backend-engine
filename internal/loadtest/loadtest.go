@@ -96,7 +96,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	svc := stream.NewService(db)
 	syms := make([]string, cfg.Symbols)
 	for i := range syms {
-		syms[i] = symbolName(i)
+		syms[i] = liveSymbolName(i)
 	}
 	if err := buildIndex(svc, cfg, syms, rep); err != nil {
 		return nil, err

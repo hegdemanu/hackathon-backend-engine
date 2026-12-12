@@ -42,3 +42,9 @@ func Seed(db *bolt.DB, n, symbols int) error {
 // symbolName is the i-th synthetic symbol. EVAL symbols get no WebSocket
 // subscription, so a seeded engine does not ask the provider for them.
 func symbolName(i int) string { return fmt.Sprintf("EVAL:S%05d", i) }
+
+// liveSymbolName is the i-th synthetic symbol of a load test. It is not an
+// EVAL symbol, so it takes the path real market symbols take: market state is
+// flushed without its candle history, which is rebuilt from the API after a
+// restart. The load test has no feed and no API, so nothing is fetched.
+func liveSymbolName(i int) string { return fmt.Sprintf("LOAD%05d", i) }
