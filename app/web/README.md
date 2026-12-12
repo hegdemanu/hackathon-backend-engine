@@ -16,6 +16,15 @@ public API on the same origin, so it needs no CORS and works on the one Fly URL.
   returns only new alerts. Background tabs poll less often, errors back off, and
   desktop notifications are opt-in.
 
+**Design.** Calm on purpose: one warm paper, ink type, coral only for focus and the
+"Fired" stamp, no red and green boxes and no ticking colour (after Zerodha Kite's
+"calm trading" and Robinhood's "simple, clean, clear"). The rule being built is
+written out on an index card as you go, so the sentence is the thing you check
+before saving. Styles follow the Hallmark design skill (Coral theme, app-screen
+scope): every colour and font is a token in `static/css/tokens.css`, and
+`app.css` opens with its stamp. Fonts load from Fontshare (General Sans) and
+Google Fonts (Geist Mono), falling back to system faces.
+
 | File | Role |
 | --- | --- |
 | `controller.go` | mounts `/` and `/ui/*` |
@@ -24,6 +33,7 @@ public API on the same origin, so it needs no CORS and works on the one Fly URL.
 | `static/js/builder.js` | the nested condition builder, editing the rule JSON in place |
 | `static/js/rule-form.js`, `rules-view.js`, `alerts-view.js` | the three panels |
 | `static/js/api.js` | fetch wrapper that surfaces the engine's `{"error"}` |
+| `static/css/tokens.css`, `base.css`, `app.css` | design tokens, base rules, the screen |
 
 Adding an operator, indicator or fundamental to the form is one entry in `config.js`.
 

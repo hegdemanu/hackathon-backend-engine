@@ -27,7 +27,7 @@ export class RuleForm {
 
     this.builder = new ConditionBuilder(root.querySelector("#rule-builder"), () => this.preview());
     root.querySelector("#templates").append(...TEMPLATES.map((t) =>
-      h("button", { type: "button", class: "chip", onclick: () => this.load(t.build()) }, t.label)));
+      h("button", { type: "button", class: "btn btn--card btn--small", onclick: () => this.load(t.build()) }, t.label)));
     this.name.addEventListener("input", () => this.preview());
     this.symbols.addEventListener("input", () => this.preview());
     this.form.addEventListener("submit", (e) => { e.preventDefault(); this.save(); });
@@ -48,8 +48,8 @@ export class RuleForm {
   preview() {
     const rule = this.rule();
     const mode = ruleMode(rule.condition);
-    const who = rule.symbols.length ? rule.symbols.join(", ") : "Your symbols";
-    this.sentence.textContent = `Alert me when ${who}: ${describeCondition(rule.condition)}.`;
+    const who = rule.symbols.length ? rule.symbols.join(", ") : "your symbols";
+    this.sentence.textContent = `${who}: ${describeCondition(rule.condition)}`;
     this.mode.textContent = mode.badge;
     this.mode.title = mode.hint;
     this.mode.dataset.mode = mode.badge.toLowerCase();

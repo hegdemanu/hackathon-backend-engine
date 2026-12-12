@@ -3,61 +3,77 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Alert engine</title>
+  <title>Alerts</title>
+  <meta name="description" content="Create market alerts as plain sentences, see which are active, and watch them fire.">
   <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://api.fontshare.com">
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&display=swap">
   <link rel="stylesheet" href="/ui/css/app.css">
   <script type="module" src="/ui/js/main.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <h1>Alert engine</h1>
-    <form id="user-form" class="user-form">
-      <label for="user-id">Trader</label>
-      <input id="user-id" autocomplete="username" required>
-      <button type="submit" class="secondary">Open</button>
-    </form>
-    <a class="muted small" href="/openapi.json" target="_blank" rel="noopener">API</a>
+  <header class="bar">
+    <div class="container bar-inner">
+      <span class="wordmark">Alerts</span>
+      <form id="user-form" class="trader">
+        <label for="user-id">Trader</label>
+        <input id="user-id" autocomplete="username" required>
+        <button type="submit" class="btn btn--card btn--small">Open</button>
+      </form>
+      <a class="quiet" href="/openapi.json" target="_blank" rel="noopener">API reference</a>
+    </div>
   </header>
 
-  <main class="layout">
-    <section id="new-rule" class="panel">
-      <h2>New alert</h2>
-      <div id="templates" class="templates" aria-label="Templates"></div>
+  <main class="container desk">
+    <section id="rules" class="column" aria-labelledby="rules-title">
+      <div class="column-head">
+        <h2 id="rules-title">Your alerts</h2>
+        <span id="rules-count" class="count fig" aria-label="Number of alerts">0</span>
+      </div>
+      <p id="rules-error" class="error" role="alert" hidden></p>
+      <ul id="rules-list" class="ledger" aria-busy="true"></ul>
+    </section>
+
+    <section id="new-rule" class="column column--main" aria-labelledby="new-title">
+      <h1 id="new-title">New alert</h1>
+      <div class="starters">
+        <span class="label">Start from</span>
+        <div id="templates" class="starter-list"></div>
+      </div>
       <form novalidate>
-        <div class="row">
-          <label>Name <input id="rule-name" placeholder="EUR/USD breaks 1.085" maxlength="200"></label>
-          <label>Symbols <input id="rule-symbols" placeholder="EUR/USD, BTC/USD" required></label>
+        <div class="fields">
+          <label class="field">Symbols <input id="rule-symbols" placeholder="EUR/USD, BTC/USD" required></label>
+          <label class="field">Name, optional <input id="rule-name" placeholder="EUR/USD breaks 1.085" maxlength="200"></label>
         </div>
         <div id="rule-builder" class="builder"></div>
-        <div class="preview-box">
-          <span id="rule-mode" class="badge"></span>
-          <p id="rule-sentence" class="sentence"></p>
-          <p id="rule-policy" class="muted small"></p>
-          <details>
-            <summary class="muted small">JSON sent to the API</summary>
-            <pre id="rule-json"></pre>
+        <article class="card stock" aria-live="polite">
+          <div class="card-top">
+            <span class="label">You’ll be alerted when</span>
+            <span id="rule-mode" class="tag"></span>
+          </div>
+          <p id="rule-sentence" class="card-sentence"></p>
+          <p id="rule-policy" class="card-note"></p>
+          <details class="card-json">
+            <summary>JSON sent to the API</summary>
+            <pre id="rule-json" class="fig"></pre>
           </details>
-        </div>
+        </article>
         <p id="rule-error" class="error" role="alert" hidden></p>
-        <p id="rule-saved" class="success" role="status" hidden></p>
-        <button id="rule-submit" type="submit">Create alert</button>
+        <p id="rule-saved" class="saved" role="status" hidden></p>
+        <button id="rule-submit" type="submit" class="btn btn--ink">Create alert</button>
       </form>
     </section>
 
-    <section id="rules" class="panel">
-      <h2>Active alerts <span id="rules-count" class="count">0</span></h2>
-      <p id="rules-error" class="error" role="alert" hidden></p>
-      <ul id="rules-list" class="cards"></ul>
-    </section>
-
-    <section id="alerts" class="panel">
-      <h2>Fired</h2>
+    <section id="alerts" class="column" aria-labelledby="alerts-title">
+      <h2 id="alerts-title">Fired</h2>
       <div class="feed-bar">
-        <span id="alerts-status" class="muted small" aria-live="polite"></span>
+        <span id="alerts-status" class="quiet" aria-live="polite"></span>
         <button id="alerts-notify" type="button" class="link">Notify me on desktop</button>
       </div>
-      <ul id="alerts-list" class="feed"></ul>
+      <ul id="alerts-list" class="feed" aria-busy="true"></ul>
     </section>
   </main>
+  <noscript><p class="container">This page needs JavaScript to talk to the engine. The API is described at /openapi.json.</p></noscript>
 </body>
 </html>

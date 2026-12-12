@@ -38,6 +38,7 @@ async function switchUser(next) {
   url.searchParams.set(USER_QUERY_PARAM, next);
   history.replaceState(null, "", url);
   rulesError.hidden = true;
+  rules.setLoading();
   try {
     rules.setRules(await listRules(next));
   } catch (err) {

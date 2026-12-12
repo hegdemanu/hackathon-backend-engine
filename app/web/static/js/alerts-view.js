@@ -12,6 +12,8 @@ import { clear, h } from "./dom.js";
 import { formatAgo, formatDateTime, formatLatency, formatNumber } from "./format.js";
 
 const FRESH_CLASS = "fresh";
+const SKELETON_ROWS = 2;
+const STAMP_TEXT = "Fired";
 
 export class AlertFeed {
   constructor(root, { onAlerts }) {
@@ -33,6 +35,7 @@ export class AlertFeed {
     this.alerts = [];
     this.since = new Date(Date.now() - ALERT_HISTORY_MS).toISOString();
     this.errors = 0;
+    this.loading = true;
     this.render();
     this.poll(true);
   }
@@ -53,6 +56,10 @@ export class AlertFeed {
       const fresh = (await listAlerts(this.user, this.since)).filter((a) => !this.seen.has(a.alert_id));
       if (generation !== this.generation) return;
       this.errors = 0;
+      if (this.loading) {
+        this.loading = false;
+        this.render();
+      }
       this.add(fresh, !initial);
       this.status.textContent = `Updated ${new Date().toLocaleTimeString()}`;
       this.status.classList.remove("error");
@@ -79,11 +86,16 @@ export class AlertFeed {
 
   render(freshCount = 0) {
     clear(this.list);
+    this.list.toggleAttribute("aria-busy", this.loading);
+    if (this.loading) {
+      this.list.append(...Array.from({ length: SKELETON_ROWS }, () => h("li", { class: "skeleton" })));
+      return;
+    }
     if (!this.alerts.length) {
       this.list.append(h("li", { class: "empty" }, "Nothing has fired yet. New alerts appear here within seconds."));
       return;
     }
-    this.list.append(...this.alerts.map((a, i) => alertItem(a, i < freshCount)));
+    this.list.append(...this.alerts.map((a, i) => alertItem(a, i < freshCount, i === 0)));
   }
 
   async enableNotifications() {
@@ -97,19 +109,24 @@ export class AlertFeed {
   }
 }
 
-function alertItem(alert, fresh) {
-  return h("li", { class: `alert ${fresh ? FRESH_CLASS : ""}` },
-    h("div", { class: "alert-head" },
+function alertItem(alert, fresh, latest) {
+  return h("li", { class: `entry alert ${fresh ? FRESH_CLASS : ""}` },
+    h("div", { class: "entry-head" },
       h("span", { class: "symbol" }, alert.symbol),
       h("strong", {}, alert.rule_name || alert.rule_id),
       h("time", { datetime: alert.triggered_at, title: formatDateTime(alert.triggered_at) }, formatAgo(alert.triggered_at))),
-    h("div", { class: "alert-values" }, valuesText(alert.values)),
-    h("div", { class: "muted small" }, `Triggered ${formatDateTime(alert.triggered_at)}, detected after ${formatLatency(alert.triggered_at, alert.detected_at)}`));
+    h("p", { class: "alert-values" }, valueParts(alert.values).map(([label, value], i) =>
+      [i > 0 && ", ", `${label} `, h("span", { class: "fig" }, value)])),
+    h("p", { class: "quiet" }, `Detected ${formatLatency(alert.triggered_at, alert.detected_at)} after the tick, ${formatDateTime(alert.triggered_at)}`),
+    latest && h("span", { class: "stamp", "aria-hidden": "true" }, STAMP_TEXT));
 }
 
-function valuesText(values = {}) {
+function valueParts(values = {}) {
   return Object.entries(values)
     .filter(([key]) => !isConstantKey(key))
-    .map(([key, value]) => `${describeValueKey(key)} ${formatNumber(value)}`)
-    .join(" · ");
+    .map(([key, value]) => [describeValueKey(key), formatNumber(value)]);
+}
+
+function valuesText(values) {
+  return valueParts(values).map(([label, value]) => `${label} ${value}`).join(", ");
 }
