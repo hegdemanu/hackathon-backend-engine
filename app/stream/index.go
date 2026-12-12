@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"slices"
 	"sort"
 )
 
@@ -18,6 +19,7 @@ type ruleSet struct {
 	byID    map[string]*ruleRef
 	general []*ruleRef
 	sorted  []*ruleRef // threshold rules, ascending by threshold
+	bounds  []float64  // sorted[i].threshold, searched without touching the refs
 	pending []*ruleRef // threshold rules not evaluated yet: their first tick visits them
 }
 
@@ -47,10 +49,10 @@ func (rs *ruleSet) remove(id string) {
 	rs.general = without(rs.general, ref)
 	rs.pending = without(rs.pending, ref)
 	if ref.indexed {
-		i := sort.Search(len(rs.sorted), func(i int) bool { return rs.sorted[i].threshold >= ref.threshold })
-		for ; i < len(rs.sorted); i++ {
+		for i := sort.SearchFloat64s(rs.bounds, ref.threshold); i < len(rs.sorted); i++ {
 			if rs.sorted[i] == ref {
-				rs.sorted = append(rs.sorted[:i], rs.sorted[i+1:]...)
+				rs.sorted = slices.Delete(rs.sorted, i, i+1)
+				rs.bounds = slices.Delete(rs.bounds, i, i+1)
 				break
 			}
 		}
@@ -78,8 +80,7 @@ func (rs *ruleSet) visit(prev, cur float64, hasPrev bool, fn func(*ruleRef)) {
 		}
 	} else {
 		lo, hi := min(prev, cur), max(prev, cur)
-		i := sort.Search(len(rs.sorted), func(i int) bool { return rs.sorted[i].threshold >= lo })
-		for ; i < len(rs.sorted) && rs.sorted[i].threshold <= hi; i++ {
+		for i := sort.SearchFloat64s(rs.bounds, lo); i < len(rs.bounds) && rs.bounds[i] <= hi; i++ {
 			fn(rs.sorted[i])
 		}
 	}
@@ -93,8 +94,7 @@ func (rs *ruleSet) visit(prev, cur float64, hasPrev bool, fn func(*ruleRef)) {
 }
 
 func (rs *ruleSet) insertSorted(ref *ruleRef) {
-	i := sort.Search(len(rs.sorted), func(i int) bool { return rs.sorted[i].threshold > ref.threshold })
-	rs.sorted = append(rs.sorted, nil)
-	copy(rs.sorted[i+1:], rs.sorted[i:])
-	rs.sorted[i] = ref
+	i := sort.Search(len(rs.bounds), func(i int) bool { return rs.bounds[i] > ref.threshold })
+	rs.sorted = slices.Insert(rs.sorted, i, ref)
+	rs.bounds = slices.Insert(rs.bounds, i, ref.threshold)
 }

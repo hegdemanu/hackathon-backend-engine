@@ -94,6 +94,9 @@ type symbolState struct {
 	series  *seriesSet
 	cur     rule.MapSnapshot // values at the last tick
 	prev    rule.MapSnapshot // values at the tick before, kept for reuse
+	slots   map[string]int   // operand key -> index in curV and prevV
+	curV    rule.Values      // cur by slot, what compiled rules read
+	prevV   rule.Values      // prev by slot
 	last    time.Time
 	hasTick bool
 	dirty   bool
@@ -101,8 +104,10 @@ type symbolState struct {
 
 type ruleRef struct {
 	rule      *rule.Rule
-	active    bool    // the condition was true at the last tick
-	threshold float64 // for price-vs-constant rules, see ruleSet
+	prog      rule.Program       // the condition compiled against its symbol's slots
+	progBuf   rule.InlineProgram // holds prog when it is small, next to the rest of the ref
+	active    bool               // the condition was true at the last tick
+	threshold float64            // for price-vs-constant rules, see ruleSet
 	indexed   bool
 }
 
@@ -126,7 +131,9 @@ func (s *Service) RuleAdded(r *rule.Rule) {
 	for _, sym := range r.Symbols {
 		st, created := s.state(sym)
 		st.mu.Lock()
-		st.rules.add(&ruleRef{rule: r, active: s.isActive(r.ID, sym)})
+		ref := &ruleRef{rule: r, active: s.isActive(r.ID, sym)}
+		ref.prog = r.Condition.Compile(st.slot, ref.progBuf[:])
+		st.rules.add(ref)
 		st.series.require(r)
 		s.warmStale(st)
 		st.mu.Unlock()
@@ -244,7 +251,7 @@ func (s *Service) LiveSymbols() []string {
 // state returns the symbol's state, loading or creating it.
 func (s *Service) state(sym string) (*symbolState, bool) {
 	return s.symbols.getOrCreate(sym, func() *symbolState {
-		st := &symbolState{symbol: sym, rules: newRuleSet(), series: newSeriesSet()}
+		st := &symbolState{symbol: sym, rules: newRuleSet(), series: newSeriesSet(), slots: map[string]int{}}
 		s.loadSymbol(st)
 		return st
 	})
@@ -456,6 +463,11 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 	clear(st.cur)
 	st.series.update(t, st.cur)
 	st.cur[rule.PriceKey] = t.Price
+	st.fillValues()
+	var prevV rule.Values // nil before the first tick: nothing crosses
+	if st.prev != nil {
+		prevV = st.prevV
+	}
 	st.last, st.hasTick = t.Time, true
 	st.dirty = true
 
@@ -463,8 +475,7 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 	var changed []stateChange
 	st.rules.visit(prevPrice, t.Price, hasPrev, func(ref *ruleRef) {
 		id := ref.rule.ID
-		// prev is nil before the first tick: no previous value, no crossing.
-		ok := ref.rule.Condition.Evaluate(st.cur, st.prev, nil)
+		ok := ref.prog.Eval(st.curV, prevV)
 		switch {
 		case ok && !ref.active:
 			values := make(map[string]float64, 2)
@@ -486,6 +497,37 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 		}
 	})
 	return fired, changed
+}
+
+// slot returns the index of an operand key in the symbol's value slices,
+// adding one for a new key. Callers hold st.mu.
+func (st *symbolState) slot(key string) int {
+	if i, ok := st.slots[key]; ok {
+		return i
+	}
+	i := len(st.slots)
+	st.slots[key] = i
+	st.curV = append(st.curV, rule.Unknown)
+	st.prevV = append(st.prevV, rule.Unknown)
+	return i
+}
+
+// fillValues copies the last tick's values and the tick before into slot
+// order for the compiled rules. Both come from the maps, which are what is
+// saved and restored, so a crossing right after a restart sees the price
+// from before it. Callers hold st.mu.
+func (st *symbolState) fillValues() {
+	for key, i := range st.slots {
+		st.curV[i] = valueOr(st.cur, key)
+		st.prevV[i] = valueOr(st.prev, key)
+	}
+}
+
+func valueOr(m rule.MapSnapshot, key string) float64 {
+	if v, ok := m[key]; ok {
+		return v
+	}
+	return rule.Unknown
 }
 
 // persist saves alerts, rule state and market state in tx. Alerts and rule
