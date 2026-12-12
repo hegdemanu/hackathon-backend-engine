@@ -5,7 +5,17 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/hegdemanu/hackathon-backend/app/alert"
+	"github.com/hegdemanu/hackathon-backend/app/daily"
+	"github.com/hegdemanu/hackathon-backend/app/news"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/app/stream"
 )
+
+// buckets are every bbolt bucket the engine uses, created on open, so serve
+// and seed always open the same database layout.
+var buckets = []string{rule.Bucket, alert.Bucket, stream.StateBucket, stream.SymbolBucket, daily.StateBucket, news.SeenBucket}
 
 // Environment variables the engine reads.
 const (
@@ -45,13 +55,16 @@ type config struct {
 
 // Defaults.
 const (
-	defaultPort             = "8080"
-	defaultDBPath           = "alertengine.db"
-	defaultRESTURL          = "https://api.twelvedata.com"
-	defaultWSURL            = "wss://ws.twelvedata.com/v1/quotes/price"
-	defaultCreditsPerMinute = 610 // the whole engine's Twelve Data budget
+	defaultPort    = "8080"
+	defaultDBPath  = "alertengine.db"
+	defaultRESTURL = "https://api.twelvedata.com"
+	defaultWSURL   = "wss://ws.twelvedata.com/v1/quotes/price"
+	// defaultCreditsPerMinute is the plan's 610 credits a minute less a
+	// margin of 10, since our minute window and the provider's can be a
+	// little out of step.
+	defaultCreditsPerMinute = 600
 	// Credits per minute that background work (daily passes, news polls)
-	// leaves for backtests and stream warm-up: background gets 500 a minute.
+	// leaves for backtests and stream warm-up: background gets 490 a minute.
 	defaultInteractiveCredits = 110
 	defaultShards             = 64
 	defaultFlushEvery         = time.Second

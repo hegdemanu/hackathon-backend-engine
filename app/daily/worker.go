@@ -2,6 +2,7 @@ package daily
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -15,8 +16,8 @@ import (
 const (
 	// newRuleBuffer bounds rules waiting for their first check.
 	newRuleBuffer = 1024
-	// latestWindow is how many closed candles a live check looks at: the
-	// latest, plus extraCandles of context for crossings.
+	// latestWindow is how many closed candles a live check evaluates: only
+	// the latest. Crossings read the candle before it from the same series.
 	latestWindow = 1
 )
 
@@ -162,7 +163,11 @@ func (w *Worker) check(ctx context.Context, r *rule.Rule, sym string) error {
 	ok := evaluate(r, days, last, values)
 	var fired *alert.Alert
 	if ok && !prev.Active {
-		day, err := time.Parse(dateLayout, days[last].Date[:len(dateLayout)])
+		date := days[last].Date
+		if len(date) < len(dateLayout) {
+			return fmt.Errorf("%s: candle date %q is shorter than %s", sym, date, dateLayout)
+		}
+		day, err := time.Parse(dateLayout, date[:len(dateLayout)])
 		if err != nil {
 			return err
 		}

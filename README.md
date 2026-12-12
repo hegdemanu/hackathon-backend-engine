@@ -13,7 +13,10 @@ go run . serve                  # :8080, database in ./alertengine.db
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP port |
 | `DB_PATH` | `alertengine.db` | bbolt database file |
-| `CREDITS_PER_MINUTE` | `610` | Twelve Data budget for the whole engine |
+| `TWELVEDATA_API_KEY` | none | Twelve Data key, required for live data; sent in the `Authorization` header |
+| `TWELVEDATA_URL` | `https://api.twelvedata.com` | REST base URL (tests point it at a fake) |
+| `TWELVEDATA_WS_URL` | `wss://ws.twelvedata.com/v1/quotes/price` | WebSocket price stream |
+| `CREDITS_PER_MINUTE` | `600` | Twelve Data budget for the whole engine: the plan's 610 less a margin for clock skew against the provider's minute |
 | `INTERACTIVE_CREDITS` | `110` | credits a minute background work leaves for backtests and warm-up |
 | `TICK_SHARDS` | `64` | tick worker goroutines |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -143,7 +146,7 @@ The tick path pays two atomic adds and one lock-free histogram observe per tick;
 
 ```
 main.go              calls cmd.Execute, nothing else
-cmd/                 cobra run modes (serve, loadtest) and env config
+cmd/                 cobra run modes (serve, loadtest, seed) and env config
 app/rule/            rule schema, validation, evaluator, operators, operands, CRUD
 app/indicator/       incremental stream indicators
 app/stream/          per-symbol state, threshold index, eval ticks, WebSocket feed

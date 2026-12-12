@@ -4,9 +4,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hegdemanu/hackathon-backend/app/alert"
-	"github.com/hegdemanu/hackathon-backend/app/rule"
-	"github.com/hegdemanu/hackathon-backend/app/stream"
 	"github.com/hegdemanu/hackathon-backend/internal/loadtest"
 	"github.com/hegdemanu/hackathon-backend/internal/store"
 	"github.com/spf13/cobra"
@@ -22,7 +19,7 @@ func init() {
 			if _, err := os.Stat(path); err == nil {
 				return fmt.Errorf("%s exists: seed writes a fresh database only", path)
 			}
-			db, err := store.Open(path, rule.Bucket, alert.Bucket, stream.StateBucket, stream.SymbolBucket)
+			db, err := store.Open(path, buckets...)
 			if err != nil {
 				return err
 			}

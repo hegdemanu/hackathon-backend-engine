@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -140,16 +141,12 @@ func (s *Service) Create(userID string, body io.Reader) (*Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	existing, err := s.repo.CountByUser(userID)
-	if err != nil {
-		return nil, err
-	}
-	if existing >= maxRulesPerUser {
-		return nil, apperr.Invalid("user %q already has %d rules, the maximum; delete some first", userID, existing)
-	}
 	r.ID = newID()
 	r.CreatedAt = time.Now().UTC()
-	if err := s.repo.Save(r); err != nil {
+	if err := s.repo.Insert(r, maxRulesPerUser); err != nil {
+		if errors.Is(err, ErrUserFull) {
+			return nil, apperr.Invalid("user %q already has %d rules, the maximum; delete some first", userID, maxRulesPerUser)
+		}
 		return nil, fmt.Errorf("save rule: %w", err)
 	}
 	for _, l := range s.listeners {
