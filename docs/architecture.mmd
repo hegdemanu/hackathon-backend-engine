@@ -1,0 +1,83 @@
+flowchart LR
+    %% ---------- outside ----------
+    subgraph EXT["Outside the engine"]
+        TRADER["Traders, agents, UI"]
+        EVAL["Eval harness<br/>run_evals.py · alert-evals (Rust)"]
+        TDWS["Twelve Data<br/>WebSocket prices"]
+        TDREST["Twelve Data REST<br/>/time_series · indicators · fundamentals"]
+    end
+
+    %% ---------- API ----------
+    subgraph API["HTTP API · gin.New() + explicit middleware · log/slog"]
+        RULEAPI["app/rule controller<br/>POST/GET/DELETE /users/{id}/rules"]
+        ALERTAPI["app/alert controller<br/>GET /users/{id}/alerts?since="]
+        BTAPI["app/backtest controller<br/>GET .../backtest?days=N"]
+        TICKAPI["app/stream controller<br/>POST /eval/ticks (public)"]
+        DOCS["app/docs<br/>OpenAPI spec (path assumed)"]
+    end
+
+    %% ---------- rule domain ----------
+    subgraph RULE["app/rule"]
+        PARSE["schema + validation<br/>400 with a reason"]
+        OPS["operators registry<br/>(condition.go)"]
+        OPERANDS["operand parsers<br/>value · price · indicator · field<br/>(operand.go)"]
+        EVALUATOR["evaluator<br/>all / any / left op right, any depth"]
+    end
+
+    %% ---------- stream domain ----------
+    subgraph STREAM["app/stream"]
+        FEED["WebSocket feed<br/>reconnect ≤ 5 s"]
+        ROUTER["router<br/>hash(symbol) mod TICK_SHARDS"]
+        SHARDS["TICK_SHARDS = 64 workers<br/>bounded queues, one symbol → one worker"]
+        SYMSTATE["per-symbol state (own lock)<br/>last price · candles per interval"]
+        INDEX["threshold index<br/>rules sorted by constant,<br/>binary search over [prev, price]"]
+        GENERIC["other rules for the symbol<br/>(indicators, nested logic)"]
+    end
+
+    subgraph IND["app/indicator"]
+        INC["incremental sma · ema · rsi<br/>macd · bbands · roc"]
+        WARM["warm-up: 500 candles<br/>from /time_series"]
+    end
+
+    subgraph BT["app/backtest"]
+        REPLAY["daily replay over N trading days<br/>same evaluator as the stream"]
+    end
+
+    subgraph TD["internal/twelvedata"]
+        LIMIT["credit limiter<br/>CREDITS_PER_MINUTE = 610<br/>429 → wait for next minute"]
+        CACHE["10-min response cache<br/>+ singleflight"]
+    end
+
+    subgraph STORE["bbolt (DB_PATH, persistent volume)"]
+        RULES[("rules")]
+        ACTIVE[("per (rule, symbol)<br/>active flag")]
+        ALERTS[("alerts")]
+        CANDLES[("EVAL: candles + state")]
+    end
+
+    %% ---------- flows ----------
+    TRADER --> RULEAPI & ALERTAPI & BTAPI & DOCS
+    EVAL --> RULEAPI & ALERTAPI & BTAPI & TICKAPI
+
+    RULEAPI --> PARSE --> OPS & OPERANDS
+    PARSE -->|"201 rule_id"| RULES
+    PARSE -->|"register"| INDEX & GENERIC
+
+    TDWS --> FEED --> ROUTER
+    TICKAPI -->|"same path as WebSocket"| ROUTER
+    ROUTER --> SHARDS --> SYMSTATE
+    SYMSTATE --> INC
+    SYMSTATE --> INDEX & GENERIC
+    INDEX & GENERIC --> EVALUATOR
+    EVALUATOR -->|"false → true edge only"| ACTIVE
+    EVALUATOR -->|"one tx: alert + active flag"| ALERTS
+
+    WARM --> INC
+    BTAPI --> REPLAY --> EVALUATOR
+    REPLAY --> CACHE
+    WARM --> CACHE
+    OPERANDS -.->|"field: fundamentals"| CACHE
+    CACHE --> LIMIT --> TDREST
+
+    ALERTAPI --> ALERTS
+    TICKAPI -.->|"200 only after commit"| CANDLES

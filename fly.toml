@@ -1,0 +1,35 @@
+# Deploy: fly launch --no-deploy --copy-config && fly volumes create data --size 1
+#         fly secrets set TWELVEDATA_API_KEY=... && fly deploy
+app = "buoyant-pebble-180"
+primary_region = "fra"
+
+[build]
+
+[env]
+  DB_PATH = "/data/alertengine.db"
+  PORT = "8080"
+  ADMIN_PORT = "9091"
+
+[mounts]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "15s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "2s"
+
+# Fly scrapes this over its private network and charts it in its managed
+# Grafana (fly-metrics.net). The admin port is not in http_service, so it
+# is never public; `fly proxy 9091` reaches it from a laptop.
+[metrics]
+  port = 9091
+  path = "/metrics"

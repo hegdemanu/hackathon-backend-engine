@@ -1,0 +1,5 @@
+.env
+*.db
+/alertengine
+ai-transcripts/
+*.out
