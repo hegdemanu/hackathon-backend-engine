@@ -93,7 +93,11 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	defer func() { _ = db.Close() }()
 
 	rep := &Report{Config: cfg, CPUs: runtime.NumCPU()}
-	svc := stream.NewService(db)
+	alerts, err := alert.NewRepository(db)
+	if err != nil {
+		return nil, err
+	}
+	svc := stream.NewService(db, alerts)
 	syms := make([]string, cfg.Symbols)
 	for i := range syms {
 		syms[i] = liveSymbolName(i)

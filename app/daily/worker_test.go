@@ -23,7 +23,7 @@ func TestWorkerFiresOncePerCandle(t *testing.T) {
 
 	loader := NewLoader(&fx)
 	loader.now = func() time.Time { return time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC) }
-	w := NewWorker(loader, NewRepository(db), time.Hour, 2)
+	w := NewWorker(loader, NewRepository(db, newAlerts(t, db)), time.Hour, 2)
 	// Both prices are below 1000 on the latest candle, so the rule is true.
 	r, err := rule.Parse("u1", bytes.NewReader([]byte(`{"symbols":["AAPL","MSFT"],
 		"condition":{"all":[{"left":{"price":{}},"op":"lt","right":{"value":1000}},
@@ -37,7 +37,7 @@ func TestWorkerFiresOncePerCandle(t *testing.T) {
 	w.checkAll(ctx)
 	w.checkAll(ctx) // same candle: evaluated once
 
-	alerts, err := alert.NewRepository(db).Since("u1", time.Time{}, 10)
+	alerts, err := newAlerts(t, db).Since("u1", time.Time{}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestWorkerFiresOncePerCandle(t *testing.T) {
 	}
 
 	w.RuleDeleted(r)
-	if st, _ := NewRepository(db).get("r1", "AAPL"); st.Date != "" {
+	if st, _ := NewRepository(db, nil).get("r1", "AAPL"); st.Date != "" {
 		t.Fatalf("state kept after delete: %+v", st)
 	}
 }

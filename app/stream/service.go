@@ -72,7 +72,8 @@ func (t Tick) candleTime() time.Time {
 // Every symbol has its own lock, so ticks for different symbols are
 // evaluated in parallel and a tick only touches the rules of its symbol.
 type Service struct {
-	db *bolt.DB
+	db     *bolt.DB
+	alerts *alert.Repository
 
 	symbols *symbolTable
 
@@ -84,6 +85,7 @@ type Service struct {
 	lastTick   atomic.Int64        // unix nanos of the last live tick processed
 	commit     *committer          // the one writer of live ticks' alerts and state
 	workers    sync.WaitGroup      // shard workers and the committer
+	warmups    sync.WaitGroup      // indicator warm-ups in flight
 	observe    func(time.Duration) // optional: receive-to-saved latency of a tick
 
 	preloaded map[string]bool // active rule states read in one pass at startup
@@ -119,10 +121,11 @@ type symbolState struct {
 	dirty   bool
 }
 
-// NewService returns a stream service on db.
-func NewService(db *bolt.DB) *Service {
+// NewService returns a stream service on db that saves alerts to alerts.
+func NewService(db *bolt.DB, alerts *alert.Repository) *Service {
 	return &Service{
 		db:      db,
+		alerts:  alerts,
 		symbols: newSymbolTable(),
 		changed: make(chan struct{}, 1),
 		now:     time.Now,
@@ -195,7 +198,7 @@ func (s *Service) warmStale(st *symbolState) {
 		return
 	}
 	for _, interval := range st.series.takeStale() {
-		go s.warmUp(st, interval)
+		s.warmups.Go(func() { s.warmUp(st, interval) })
 	}
 }
 
@@ -298,7 +301,7 @@ func (s *Service) apply(t Tick) bool {
 		return false // market state is left to Flush
 	}
 	s.commit.enqueue(write{
-		apply:    func(tx *bolt.Tx) error { return persist(tx, fired, changed, nil) },
+		apply:    func(tx *bolt.Tx) error { return s.persist(tx, fired, changed, nil) },
 		received: t.Received,
 		failed: func() {
 			st.mu.Lock()
@@ -379,8 +382,12 @@ func (s *Service) flushOrLog() {
 	}
 }
 
-// Wait blocks until the workers started by Start have stopped.
-func (s *Service) Wait() { s.workers.Wait() }
+// Wait blocks until the workers started by Start and every indicator
+// warm-up have stopped. Warm-ups end when the UseHistory context does.
+func (s *Service) Wait() {
+	s.workers.Wait()
+	s.warmups.Wait()
+}
 
 // Submit hands a live tick to its symbol's worker, waiting while that
 // worker's queue is full. It gives up when ctx ends, since the workers stop
@@ -457,7 +464,7 @@ func (s *Service) IngestBatch(ticks []Tick) error {
 		changed = append(changed, c...)
 	}
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		return persist(tx, fired, changed, locked)
+		return s.persist(tx, fired, changed, locked)
 	})
 	if err != nil {
 		obs.StoreErrors.WithLabelValues(obs.OpEvalTicks).Inc()
@@ -639,7 +646,7 @@ func (st *symbolState) snapshot(v rule.Values) rule.MapSnapshot {
 // state are written in key order: bbolt inserts into a sorted page, so a
 // burst of keys in random order moves memory on every put, which is most of
 // the cost of an alert storm.
-func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols []*symbolState) error {
+func (s *Service) persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols []*symbolState) error {
 	slices.SortStableFunc(fired, func(a, b *alert.Alert) int {
 		return cmp.Or(strings.Compare(a.UserID, b.UserID), a.DetectedAt.Compare(b.DetectedAt))
 	})
@@ -647,7 +654,7 @@ func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols [
 		return cmp.Or(strings.Compare(a.symbol, b.symbol), strings.Compare(a.ruleID, b.ruleID))
 	})
 	for _, a := range fired {
-		if err := alert.Insert(tx, a); err != nil {
+		if err := s.alerts.Insert(tx, a); err != nil {
 			return err
 		}
 	}

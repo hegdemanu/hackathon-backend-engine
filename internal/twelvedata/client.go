@@ -42,7 +42,10 @@ const (
 
 // Client limits.
 const (
-	requestTimeout  = 30 * time.Second
+	requestTimeout = 30 * time.Second
+	// listTimeout covers downloading a whole reference list: the stock
+	// list is about 60 MB.
+	listTimeout     = 5 * time.Minute
 	maxResponseSize = 32 << 20
 	// maxAttempts bounds retries after 429; each waits for the next minute.
 	maxAttempts = 3
@@ -56,6 +59,7 @@ type Client struct {
 	base    string
 	apiKey  string
 	http    *http.Client
+	lists   *http.Client // reference lists, with a longer timeout
 	limiter *Limiter
 	clock   clock.Clock
 
@@ -76,6 +80,7 @@ func NewClient(base, apiKey string, limiter *Limiter, clk clock.Clock) *Client {
 	return &Client{
 		base: strings.TrimRight(base, "/"), apiKey: apiKey,
 		http:    &http.Client{Timeout: requestTimeout},
+		lists:   &http.Client{Timeout: listTimeout},
 		limiter: limiter, clock: clk, cache: map[string]cached{},
 	}
 }
@@ -98,21 +103,31 @@ func (c *Client) Get(ctx context.Context, endpoint string, params map[string]str
 		return body, nil
 	}
 	flight := strconv.Itoa(int(priorityOf(ctx))) + "|" + k
-	v, err, _ := c.group.Do(flight, func() (any, error) {
+	// The shared request must not fail because the caller that started it
+	// went away, so it runs detached (the HTTP timeout still bounds it), and
+	// each caller stops waiting when its own context ends.
+	shared := context.WithoutCancel(ctx)
+	results := c.group.DoChan(flight, func() (any, error) {
 		if body, ok := c.cached(k); ok {
 			return body, nil // filled by the other priority's flight
 		}
-		body, err := c.fetch(ctx, endpoint, params)
+		body, err := c.fetch(shared, endpoint, params)
 		if err != nil {
 			return nil, err
 		}
 		c.store(k, body, params)
 		return body, nil
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-results:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		body, _ := res.Val.([]byte) // the flight returns only []byte
+		return body, nil
 	}
-	return v.([]byte), nil
 }
 
 func (c *Client) cached(k string) ([]byte, bool) {

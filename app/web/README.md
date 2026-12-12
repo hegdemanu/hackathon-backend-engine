@@ -5,6 +5,12 @@ and ES modules embedded into the binary with `go:embed`. It calls only the
 public API on the same origin, so it needs no CORS and works on the one Fly URL.
 
 - **Trader:** pick a user id at the top (also `/?user=<id>`, remembered between visits).
+- **Symbols:** a search-as-you-type picker over `GET /symbols` (ticker or company,
+  stocks, forex and crypto). Rows show ticker, name, exchange, type and an asset
+  badge; before typing it lists your recent symbols, then popular ones. It is an
+  ARIA combobox: arrows move, Enter picks, Escape closes, Backspace removes the last
+  chip, a comma or Enter adds exactly what you typed (for `EVAL:` symbols or
+  instruments the catalog lacks), and a pasted list becomes chips.
 - **New alert:** start from a template or build nested "all of / any of" groups of
   comparisons on price, indicators, numbers and fundamentals. The form shows the
   rule as a sentence, whether it runs live or on daily candles, and the exact JSON

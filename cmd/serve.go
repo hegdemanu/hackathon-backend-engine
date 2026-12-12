@@ -19,6 +19,7 @@ import (
 	"github.com/hegdemanu/hackathon-backend/app/news"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
 	"github.com/hegdemanu/hackathon-backend/app/stream"
+	"github.com/hegdemanu/hackathon-backend/app/symbol"
 	"github.com/hegdemanu/hackathon-backend/app/web"
 	"github.com/hegdemanu/hackathon-backend/internal/clock"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
@@ -36,7 +37,9 @@ func init() {
   PORT                  HTTP port (default 8080)
   DB_PATH               database file (default alertengine.db)
   TWELVEDATA_API_KEY    Twelve Data key (required for live data)
-  CREDITS_PER_MINUTE    Twelve Data credit budget (default 610)
+  TWELVEDATA_URL        REST base URL (default https://api.twelvedata.com)
+  TWELVEDATA_WS_URL     WebSocket URL (default wss://ws.twelvedata.com/v1/quotes/price)
+  CREDITS_PER_MINUTE    Twelve Data credit budget (default 600, the plan's 610 less a skew margin)
   INTERACTIVE_CREDITS   credits a minute kept for backtests and warm-up (default 110)
   LOG_LEVEL             debug, info, warn or error (default info)
   ADMIN_PORT            private port for /metrics and pprof (default 9091)
@@ -53,7 +56,7 @@ func serve(*cobra.Command, []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	db, err := store.Open(cfg.DBPath, rule.Bucket, alert.Bucket, stream.StateBucket, stream.SymbolBucket, daily.StateBucket, news.SeenBucket)
+	db, err := store.Open(cfg.DBPath, buckets...)
 	if err != nil {
 		return err
 	}
@@ -68,13 +71,19 @@ func serve(*cobra.Command, []string) error {
 		return err
 	}
 	td := twelvedata.NewClient(cfg.RESTURL, cfg.APIKey, limiter, clock.System{})
+	alerts, err := alert.NewRepository(db)
+	if err != nil {
+		return err
+	}
+	symbols := symbol.NewCatalog()
 	rules := rule.NewService(rule.NewRepository(db))
-	streamSvc := stream.NewService(db)
+	rules.UseResolver(symbols)
+	streamSvc := stream.NewService(db, alerts)
 	rules.Subscribe(streamSvc)
 	loader := daily.NewLoader(td)
-	dailyWorker := daily.NewWorker(loader, daily.NewRepository(db), cfg.DailyEvery, cfg.DailyConcurrency)
+	dailyWorker := daily.NewWorker(loader, daily.NewRepository(db, alerts), cfg.DailyEvery, cfg.DailyConcurrency)
 	rules.Subscribe(dailyWorker)
-	newsWorker := news.NewWorker(td, news.NewRepository(db), cfg.NewsEvery, cfg.DailyConcurrency)
+	newsWorker := news.NewWorker(td, news.NewRepository(db, alerts), cfg.NewsEvery, cfg.DailyConcurrency)
 	rules.Subscribe(newsWorker)
 	if cfg.APIKey != "" {
 		streamSvc.UseHistory(ctx, td)
@@ -103,11 +112,14 @@ func serve(*cobra.Command, []string) error {
 	obs.WatchStream(streamSvc)
 	obs.WatchCredits(limiter)
 	background.Go(func() { obs.RunReporter(ctx, cfg.StatsEvery) })
+	// The reference lists are public, so the catalog loads with or without
+	// a key.
+	background.Go(func() { symbol.NewWorker(td, symbols).Run(ctx) })
 
 	probes := health.NewController(store.Pinger{DB: db}, streamSvc, feed)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router(probes, rules, streamSvc, alert.NewRepository(db), daily.NewService(loader)),
+		Handler:           router(probes, rules, streamSvc, alerts, daily.NewService(loader), symbols),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 	}
 	admin := &http.Server{
@@ -148,7 +160,7 @@ func loadRules(rules *rule.Service, streamSvc *stream.Service) error {
 
 // router builds the HTTP API with an explicit middleware chain.
 // RequestID runs first so the logger, metrics and recovery all see the id.
-func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service) *gin.Engine {
+func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service, symbols *symbol.Catalog) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(httpx.RequestID(), httpx.Logger(), httpx.Metrics(), httpx.Recovery(), httpx.ValidUserID())
@@ -159,6 +171,9 @@ func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Se
 	rule.NewController(rules).Register(r)
 	alert.NewController(alerts).Register(r)
 	daily.NewController(rules, bt).Register(r)
-	stream.NewController(streamSvc).Register(r)
+	ticks := stream.NewController(streamSvc)
+	ticks.UseResolver(symbols)
+	ticks.Register(r)
+	symbol.NewController(symbols).Register(r)
 	return r
 }

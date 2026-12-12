@@ -18,7 +18,7 @@ const liveCross = `{"symbols":["BTC/USD"],"condition":{"left":{"price":{}},"op":
 func TestShutdownSavesQueuedAlerts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	db := openDB(t, path)
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.RuleAdded(newRule(t, "cross", liveCross))
 	const crossings = 50
 	live := ticks("BTC/USD", zigzag(crossings)...)
@@ -39,7 +39,7 @@ func TestShutdownSavesQueuedAlerts(t *testing.T) {
 	if got := len(alertsOf(t, db)); got != crossings {
 		t.Fatalf("got %d alerts, want %d", got, crossings)
 	}
-	restarted := NewService(db)
+	restarted := NewService(db, newAlerts(t, db))
 	restarted.RuleAdded(newRule(t, "cross", liveCross))
 	st := restarted.lookup("BTC/USD")
 	if price, _ := st.value(rule.PriceKey); !st.hasTick || price != 11 {
@@ -74,7 +74,7 @@ func TestMigrateStateKeepsActiveFlags(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	if !svc.loadActive("r1", "BTC/USD") {
 		t.Fatal("the active flag was lost in the migration")
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -36,10 +37,16 @@ type Listener interface {
 type Service struct {
 	repo      *Repository
 	listeners []Listener
+	symbols   SymbolResolver
 }
 
-// NewService returns a rule service.
-func NewService(repo *Repository) *Service { return &Service{repo: repo} }
+// NewService returns a rule service that upper-cases symbols until
+// UseResolver wires in a catalog.
+func NewService(repo *Repository) *Service { return &Service{repo: repo, symbols: UpperCase{}} }
+
+// UseResolver makes new rules spell symbols as r does. Call it before
+// serving requests.
+func (s *Service) UseResolver(r SymbolResolver) { s.symbols = r }
 
 // Subscribe registers l for rule changes.
 func (s *Service) Subscribe(l Listener) { s.listeners = append(s.listeners, l) }
@@ -65,8 +72,14 @@ type createRequest struct {
 	Event     *Event          `json:"event"`
 }
 
-// Parse validates a create request body into a rule without saving it.
+// Parse validates a create request body into a rule without saving it,
+// upper-casing its symbols.
 func Parse(userID string, body io.Reader) (*Rule, error) {
+	return ParseWith(userID, body, UpperCase{})
+}
+
+// ParseWith is Parse with symbols spelled by resolver.
+func ParseWith(userID string, body io.Reader, resolver SymbolResolver) (*Rule, error) {
 	data, err := io.ReadAll(io.LimitReader(body, maxBodySize+1))
 	if err != nil {
 		return nil, apperr.Invalid("cannot read body: %v", err)
@@ -82,7 +95,7 @@ func Parse(userID string, body io.Reader) (*Rule, error) {
 	if len(req.Name) > maxNameLen {
 		return nil, apperr.Invalid("name is longer than %d characters", maxNameLen)
 	}
-	symbols, err := cleanSymbols(req.Symbols)
+	symbols, err := cleanSymbols(req.Symbols, resolver)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +122,7 @@ func Parse(userID string, body io.Reader) (*Rule, error) {
 	return r, nil
 }
 
-func cleanSymbols(in []string) ([]string, error) {
+func cleanSymbols(in []string, resolver SymbolResolver) ([]string, error) {
 	if len(in) == 0 {
 		return nil, apperr.Invalid("symbols must be a non-empty array, for example [\"EUR/USD\"]")
 	}
@@ -119,7 +132,7 @@ func cleanSymbols(in []string) ([]string, error) {
 	seen := make(map[string]bool, len(in))
 	out := make([]string, 0, len(in))
 	for i, s := range in {
-		s = strings.TrimSpace(s)
+		s = NormalizeSymbol(s, resolver)
 		if s == "" || len(s) > maxSymbolLen || strings.ContainsAny(s, ",\x00 ") {
 			return nil, apperr.Invalid("symbols[%d]: %q is not a valid symbol", i, in[i])
 		}
@@ -136,20 +149,16 @@ func (s *Service) Create(userID string, body io.Reader) (*Rule, error) {
 	if err := validUser(userID); err != nil {
 		return nil, err
 	}
-	r, err := Parse(userID, body)
+	r, err := ParseWith(userID, body, s.symbols)
 	if err != nil {
 		return nil, err
-	}
-	existing, err := s.repo.CountByUser(userID)
-	if err != nil {
-		return nil, err
-	}
-	if existing >= maxRulesPerUser {
-		return nil, apperr.Invalid("user %q already has %d rules, the maximum; delete some first", userID, existing)
 	}
 	r.ID = newID()
 	r.CreatedAt = time.Now().UTC()
-	if err := s.repo.Save(r); err != nil {
+	if err := s.repo.Insert(r, maxRulesPerUser); err != nil {
+		if errors.Is(err, ErrUserFull) {
+			return nil, apperr.Invalid("user %q already has %d rules, the maximum; delete some first", userID, maxRulesPerUser)
+		}
 		return nil, fmt.Errorf("save rule: %w", err)
 	}
 	for _, l := range s.listeners {

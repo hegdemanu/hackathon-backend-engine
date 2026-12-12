@@ -13,7 +13,10 @@ go run . serve                  # :8080, database in ./alertengine.db
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP port |
 | `DB_PATH` | `alertengine.db` | bbolt database file |
-| `CREDITS_PER_MINUTE` | `610` | Twelve Data budget for the whole engine |
+| `TWELVEDATA_API_KEY` | none | Twelve Data key, required for live data; sent in the `Authorization` header |
+| `TWELVEDATA_URL` | `https://api.twelvedata.com` | REST base URL (tests point it at a fake) |
+| `TWELVEDATA_WS_URL` | `wss://ws.twelvedata.com/v1/quotes/price` | WebSocket price stream |
+| `CREDITS_PER_MINUTE` | `600` | Twelve Data budget for the whole engine: the plan's 610 less a margin for clock skew against the provider's minute |
 | `INTERACTIVE_CREDITS` | `110` | credits a minute background work leaves for backtests and warm-up |
 | `TICK_SHARDS` | `64` | tick worker goroutines |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -96,6 +99,15 @@ Cost, then, depends on instruments, not on users or rules: one credit per symbol
 
 For a billion users with 5 rules each, the run projects about 4.3 TiB of rule index and, if every symbol ticked once a second, about 1,300 nodes like this one, with symbols sharded across nodes by consistent hashing. Nothing in a node reads another symbol's state, so nodes share nothing and the engine runs unchanged on each one. These are projections from measured numbers, not a billion-user run.
 
+## Symbol search
+
+`GET /symbols?q=apple&kind=stock&limit=10` searches Twelve Data's `/stocks`, `/forex_pairs` and `/cryptocurrencies` lists by ticker and name, and returns symbol, name, exchange, type, kind, country and currency. The trader UI's symbol picker uses it.
+
+- **Loaded once, refreshed daily.** Each list costs one credit, so the catalog costs 3 credits a day, spent as background work through the same limiter. The stock list is about 60 MB of JSON, so it is decoded as a stream, row by row. One instrument is kept per symbol (a stock's US listing, which the bare symbol means at the provider): about 157,000 instruments in 35 MB of heap, loaded in about 7 seconds in the background. A failed refresh keeps the previous catalog and retries in 5 minutes.
+- **Lock-free reads.** A refresh builds a new sorted index and swaps it in atomically. A ticker prefix is a binary search (microseconds); a name search is a scan of about 5 ms that only runs when ticker matches leave room in the results.
+- **Ranking.** Exact and popular tickers first (`btc` gives `BTC/USD` before the stock `BTC`), then ticker prefixes, then names starting with the query, then names containing it; US listings and USD quotes before others, shorter tickers first. An empty query returns popular symbols.
+- **Not a gate.** A rule may use a symbol the catalog does not list, as the provider adds instruments between refreshes and `EVAL:` symbols are never listed.
+
 ## How to debug and watch it
 
 Every log line is one JSON object on stdout (`LOG_LEVEL=debug` adds one line per fired alert). HTTP requests carry an `X-Request-ID`: the caller's, or a generated one that is echoed back, and every line logged while serving that request has it as `request_id`.
@@ -143,12 +155,13 @@ The tick path pays two atomic adds and one lock-free histogram observe per tick;
 
 ```
 main.go              calls cmd.Execute, nothing else
-cmd/                 cobra run modes (serve, loadtest) and env config
+cmd/                 cobra run modes (serve, loadtest, seed) and env config
 app/rule/            rule schema, validation, evaluator, operators, operands, CRUD
 app/indicator/       incremental stream indicators
 app/stream/          per-symbol state, threshold index, eval ticks, WebSocket feed
 app/daily/           daily candles: backtests and the live daily worker
 app/news/            news event rules
+app/symbol/          symbol catalog and search
 app/web/             trader UI, embedded
 app/alert/           alert storage and listing
 app/health/          /healthz and /readyz probes
@@ -167,4 +180,5 @@ A new operator is one entry in `operators` (`app/rule/condition.go`). A new oper
 - A backtest reports the days a condition became true: the window starts in the state of the day before it, so a condition that held before the window opened does not fire in it (the organizers' public case F03 expects exactly this). A new live rule, by contrast, fires on its first evaluation if its condition already holds. `EVAL:` symbols have no daily history, so a backtest on one is a `400`.
 - A WebSocket price's timestamp is the minute the price belongs to, not the moment of the price (the organizers confirmed this). The moment is when the event arrives, so that is a live tick's time and its alerts' `triggered_at`, and `detected_at - triggered_at` is the engine's real latency. The minute places the price in its candles. An event for an older minute than the newest seen is a correction of a closed candle's close: the engine updates that candle and recomputes its indicators, evaluates no rule on it, and keeps the latest price.
 - Indicators change only when a candle closes, so `crosses_above` on an indicator is true only on the tick that closes the candle where it crossed. Values recomputed between ticks (a correction, or a warm-up merging API candles) replace both the last and the previous tick's values, so they never read as a crossing.
+- Symbols are trimmed and spelled as the provider spells them, on rules and on `/eval/ticks` alike, so `eur/usd` and `EUR/USD` are one instrument: the catalog's spelling when it lists the symbol in any case (`0xbtc/usd` is `0xBTC/USD`), upper case otherwise. `EVAL:` symbols are kept exactly as sent, as only the caller's ticks define them.
 - `EVAL:` symbols are real symbols whose ticks come from `/eval/ticks`. An interval with no ticks makes no candle, for both kinds, as the API makes none for an interval without trades: a real symbol re-fetches the gap from `/time_series`, and an `EVAL:` symbol, which has no API data, just goes on from its last candle. With no warm-up source, an `EVAL:` indicator has no value until it has enough candles, and every comparison with it is false.

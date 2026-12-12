@@ -23,7 +23,7 @@ const liveSMACross = `{"symbols":["EUR/USD"],"condition":{"left":{"indicator":{"
 // indicators cross only on the tick that closes a candle.
 func TestCorrectionUpdatesClosedCandleWithoutFiring(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.RuleAdded(newRule(t, "cross", liveSMACross))
 	st := svc.lookup("EUR/USD")
 

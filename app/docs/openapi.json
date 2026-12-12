@@ -334,6 +334,71 @@
         }
       }
     },
+    "/symbols": {
+      "get": {
+        "summary": "Search symbols by ticker or name",
+        "description": "Searches Twelve Data's stock, forex and crypto lists, loaded at startup and refreshed daily (3 credits a day). Exact and popular tickers first, then ticker prefixes, then name matches. An empty q returns popular symbols. A rule may still use a symbol missing from the catalog. loaded is false until the first load finishes.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "example": "apple"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "stock",
+                "forex",
+                "crypto"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "symbols": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Instrument"
+                      }
+                    },
+                    "loaded": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "summary": "Liveness and stream index size",
@@ -663,6 +728,50 @@
             "description": "Headline of a news alert"
           }
         }
+      },
+      "Instrument": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "example": "AAPL"
+          },
+          "name": {
+            "type": "string",
+            "example": "Apple Inc."
+          },
+          "exchange": {
+            "type": "string",
+            "example": "NASDAQ"
+          },
+          "type": {
+            "type": "string",
+            "description": "Instrument type for stocks (Common Stock, REIT...), currency group for forex (Major, Exotic...)",
+            "example": "Common Stock"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "stock",
+              "forex",
+              "crypto"
+            ]
+          },
+          "country": {
+            "type": "string",
+            "example": "United States"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Trading currency, or the quote currency of a pair",
+            "example": "USD"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "kind"
+        ]
       }
     }
   }

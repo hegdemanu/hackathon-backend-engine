@@ -5,6 +5,10 @@ primary_region = "fra"
 
 [build]
 
+# Longer than the engine's 10 s graceful shutdown, so Fly does not SIGKILL
+# it while it saves queued alerts.
+kill_timeout = "15s"
+
 [env]
   DB_PATH = "/data/alertengine.db"
   PORT = "8080"

@@ -45,7 +45,7 @@ func ticks(sym string, prices ...float64) []Tick {
 
 func alertsOf(t *testing.T, db *bolt.DB) []*alert.Alert {
 	t.Helper()
-	a, err := alert.NewRepository(db).Since("u1", time.Time{}, 1000)
+	a, err := newAlerts(t, db).Since("u1", time.Time{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ const (
 
 func TestFireOnceAndRearm(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.now = func() time.Time { return t0.Add(time.Hour) }
 	svc.RuleAdded(newRule(t, "true", alwaysTrue))
 	svc.RuleAdded(newRule(t, "cross", crossAbove))
@@ -87,7 +87,7 @@ func TestFireOnceAndRearm(t *testing.T) {
 
 func TestCrossingNeedsPreviousTick(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.RuleAdded(newRule(t, "cross", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":0}}}`))
 	if err := svc.IngestBatch(ticks("EVAL:A", 5, 6)); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestCrossingNeedsPreviousTick(t *testing.T) {
 
 func TestOutOfOrderBatchIsRejectedWhole(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.RuleAdded(newRule(t, "true", alwaysTrue))
 	batch := []Tick{
 		{Symbol: "EVAL:A", Price: 1, Time: t0.Add(time.Second)},
@@ -121,7 +121,7 @@ func TestOutOfOrderBatchIsRejectedWhole(t *testing.T) {
 func TestRestartKeepsStateAndDoesNotRepeat(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	db := openDB(t, path)
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	rules := []*rule.Rule{newRule(t, "true", alwaysTrue), newRule(t, "cross", crossAbove)}
 	for _, r := range rules {
 		svc.RuleAdded(r)
@@ -134,7 +134,7 @@ func TestRestartKeepsStateAndDoesNotRepeat(t *testing.T) {
 	}
 
 	db = openDB(t, path)
-	svc = NewService(db)
+	svc = NewService(db, newAlerts(t, db))
 	if err := svc.PreloadStates(); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestRestartKeepsStateAndDoesNotRepeat(t *testing.T) {
 
 func TestStreamIndicatorOnClosedCandles(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.RuleAdded(newRule(t, "sma", `{"symbols":["EVAL:A"],"condition":{"left":{"price":{}},"op":"gt",
 		"right":{"indicator":{"name":"sma","interval":"1min","time_period":2}}}}`))
 	batch := []Tick{
@@ -178,7 +178,7 @@ func TestStreamIndicatorOnClosedCandles(t *testing.T) {
 
 func TestFailedBatchSaveLeavesRuleReadyToFire(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.RuleAdded(newRule(t, "true", alwaysTrue))
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestFailedBatchSaveLeavesRuleReadyToFire(t *testing.T) {
 
 func TestEvalTicksCannotFreezeARealSymbol(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	svc.now = func() time.Time { return t0 }
 	future := Tick{Symbol: "BTC/USD", Price: 1, Time: t0.Add(24 * time.Hour)}
 	if err := svc.IngestBatch([]Tick{future}); err == nil {

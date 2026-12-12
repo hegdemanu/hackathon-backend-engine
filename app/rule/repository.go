@@ -3,13 +3,13 @@ package rule
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"runtime"
 
-	"encoding/json"
-	"fmt"
-	"golang.org/x/sync/errgroup"
-
 	bolt "go.etcd.io/bbolt"
+	"golang.org/x/sync/errgroup"
 )
 
 // Bucket holds rules keyed by user and rule id.
@@ -23,14 +23,24 @@ func NewRepository(db *bolt.DB) *Repository { return &Repository{db: db} }
 
 func key(userID, ruleID string) []byte { return []byte(userID + "\x00" + ruleID) }
 
-// Save writes r.
-func (r *Repository) Save(rl *Rule) error {
+// ErrUserFull is returned by Insert when the user already has the most
+// rules allowed.
+var ErrUserFull = errors.New("user has the maximum number of rules")
+
+// Insert writes a new rule unless its user already has maxPerUser rules.
+// The count and the write share one transaction, so concurrent creates
+// cannot overshoot the limit.
+func (r *Repository) Insert(rl *Rule, maxPerUser int) error {
 	data, err := json.Marshal(rl)
 	if err != nil {
 		return err
 	}
 	return r.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket([]byte(Bucket)).Put(key(rl.UserID, rl.ID), data)
+		b := tx.Bucket([]byte(Bucket))
+		if countPrefix(b, []byte(rl.UserID+"\x00")) >= maxPerUser {
+			return ErrUserFull
+		}
+		return b.Put(key(rl.UserID, rl.ID), data)
 	})
 }
 
@@ -67,18 +77,13 @@ func (r *Repository) ListByUser(userID string) ([]*Rule, error) {
 	return out, err
 }
 
-// CountByUser returns how many rules a user has.
-func (r *Repository) CountByUser(userID string) (int, error) {
-	prefix := []byte(userID + "\x00")
+func countPrefix(b *bolt.Bucket, prefix []byte) int {
 	n := 0
-	err := r.db.View(func(tx *bolt.Tx) error {
-		c := tx.Bucket([]byte(Bucket)).Cursor()
-		for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
-			n++
-		}
-		return nil
-	})
-	return n, err
+	c := b.Cursor()
+	for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+		n++
+	}
+	return n
 }
 
 // Get returns one rule, or nil when it does not exist.
@@ -138,6 +143,7 @@ func decode(v []byte) (*Rule, error) {
 	if err := json.Unmarshal(v, &rl); err != nil {
 		return nil, fmt.Errorf("decode rule: %w", err)
 	}
+	rl.Symbols = respell(rl.Symbols)
 	if rl.Event != nil {
 		return &rl, nil
 	}
@@ -147,6 +153,22 @@ func decode(v []byte) (*Rule, error) {
 	}
 	rl.Condition = cond
 	return &rl, nil
+}
+
+// respell gives symbols saved before rules normalized them (any case) the
+// spelling ticks use now, so an old rule keeps matching. Upper case is the
+// provider's spelling; EVAL: symbols are kept as stored.
+func respell(symbols []string) []string {
+	out := symbols[:0]
+	seen := make(map[string]bool, len(symbols))
+	for _, sym := range symbols {
+		sym = NormalizeSymbol(sym, UpperCase{})
+		if !seen[sym] {
+			seen[sym] = true
+			out = append(out, sym)
+		}
+	}
+	return out
 }
 
 // SaveAll writes rules in one transaction, for bulk loads.

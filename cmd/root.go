@@ -11,9 +11,10 @@ import (
 )
 
 var root = &cobra.Command{
-	Use:          "alertengine",
-	Short:        "Market alert engine: traders describe events, the engine notifies them once",
-	SilenceUsage: true,
+	Use:           "alertengine",
+	Short:         "Market alert engine: traders describe events, the engine notifies them once",
+	SilenceUsage:  true,
+	SilenceErrors: true, // main prints every error once, including ones from before cobra runs
 }
 
 // Execute runs the command line.
