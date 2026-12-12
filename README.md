@@ -6,6 +6,8 @@ Traders describe market events as rules. The engine checks them on every tick fr
 
 **Design:** [docs/hld.html](docs/hld.html) is an interactive high-level and low-level design of the engine. Download it and open it in a browser.
 
+**Load tests:** [evals/load](evals/load) holds k6, vegeta and JMeter runs against the live URL. In [RESULTS.md](evals/load/RESULTS.md) every run had 0 errors and exactly one alert per applied tick, including across two outside restarts.
+
 ## Run
 
 ```bash
