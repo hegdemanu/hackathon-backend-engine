@@ -55,12 +55,11 @@ func TestIndicatorsMatchAPI(t *testing.T) {
 			bars = bars[:len(bars)-1] // the last candle is still open
 			last := bars[len(bars)-1].Start.Format("2006-01-02 15:04:05")
 			for _, c := range cases {
-				calc := indicator.New(c.name, indicator.Spec{Output: c.output, Param: func(n string, def int) int {
-					if v, ok := c.params[n]; ok {
-						return v
-					}
-					return def
-				}})
+				spec := indicator.Spec{Output: c.output, Params: map[string]string{}}
+				for k, v := range c.params {
+					spec.Params[k] = strconv.Itoa(v)
+				}
+				calc := indicator.New(c.name, spec)
 				for _, b := range bars {
 					calc.Update(b.Close)
 				}
@@ -69,8 +68,8 @@ func TestIndicatorsMatchAPI(t *testing.T) {
 					t.Fatalf("%s %s %s: not ready after %d candles", sym, interval, c.name, len(bars))
 				}
 				params := map[string]string{"timezone": "UTC"}
-				for k, v := range c.params {
-					params[k] = strconv.Itoa(v)
+				for k, v := range spec.Params {
+					params[k] = v
 				}
 				api, err := client.Indicator(ctx, string(c.name), sym, interval, c.output, params, 3)
 				if err != nil {

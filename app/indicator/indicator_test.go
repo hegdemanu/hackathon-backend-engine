@@ -2,16 +2,16 @@ package indicator
 
 import (
 	"math"
+	"strconv"
 	"testing"
 )
 
 func spec(params map[string]int, output string) Spec {
-	return Spec{Output: output, Param: func(name string, def int) int {
-		if v, ok := params[name]; ok {
-			return v
-		}
-		return def
-	}}
+	p := make(map[string]string, len(params))
+	for k, v := range params {
+		p[k] = strconv.Itoa(v)
+	}
+	return Spec{Output: output, Params: p}
 }
 
 func feed(c Calculator, closes ...float64) (float64, bool) {
@@ -83,5 +83,94 @@ func TestMACDAndBBandsOutputs(t *testing.T) {
 	sd := math.Sqrt(2) // population sd of 2,4,4,6
 	if !near(mid, 4) || !near(up, 4+2*sd) || !near(lo, 4-2*sd) {
 		t.Fatalf("bbands = %v %v %v", lo, mid, up)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	cases := []struct {
+		name    string
+		ind     Name
+		params  map[string]string
+		output  string
+		wantErr bool
+	}{
+		{"defaults", RSI, nil, "", false},
+		{"fractional sd", BBands, map[string]string{ParamSD: "2.5"}, OutputUpperBand, false},
+		{"default ma_type in any case", BBands, map[string]string{ParamMAType: "SMA"}, "", false},
+		{"close series", SMA, map[string]string{ParamSeriesType: "close"}, "", false},
+		{"other ma_type", BBands, map[string]string{ParamMAType: "EMA"}, "", true},
+		{"open series", EMA, map[string]string{ParamSeriesType: "open"}, "", true},
+		{"unknown parameter", RSI, map[string]string{"fast_period": "3"}, "", true},
+		{"zero period", SMA, map[string]string{ParamTimePeriod: "0"}, "", true},
+		{"fractional period", SMA, map[string]string{ParamTimePeriod: "2.5"}, "", true},
+		{"period too long", EMA, map[string]string{ParamTimePeriod: "201"}, "", true},
+		{"negative sd", BBands, map[string]string{ParamSD: "-1"}, "", true},
+		{"unknown output", MACD, nil, OutputUpperBand, true},
+		{"not a stream indicator", Name("adx"), nil, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := Validate(c.ind, Spec{Output: c.output, Params: c.params})
+			if (err != nil) != c.wantErr {
+				t.Fatalf("Validate = %v, want error %v", err, c.wantErr)
+			}
+		})
+	}
+}
+
+func TestBBandsFractionalSD(t *testing.T) {
+	s := Spec{Output: OutputUpperBand, Params: map[string]string{ParamTimePeriod: "4", ParamSD: "1.5"}}
+	if v, _ := feed(New(BBands, s), 2, 4, 4, 6); !near(v, 4+1.5*math.Sqrt(2)) {
+		t.Fatalf("upper band = %v, want sd 1.5 honoured", v)
+	}
+}
+
+// emaSeries is a batch EMA seeded with the SMA of closes[from-n+1 : from+1],
+// as TA-Lib computes it; values before from are NaN.
+func emaSeries(closes []float64, n, from int) []float64 {
+	out := make([]float64, len(closes))
+	for i := range out {
+		out[i] = math.NaN()
+	}
+	var seed float64
+	for _, c := range closes[from-n+1 : from+1] {
+		seed += c
+	}
+	out[from] = seed / float64(n)
+	k := 2 / float64(n+1)
+	for i := from + 1; i < len(closes); i++ {
+		out[i] = out[i-1] + k*(closes[i]-out[i-1])
+	}
+	return out
+}
+
+// TestMACDMatchesTALibFromTheFirstValue checks the alignment that matters
+// without warm-up history (EVAL symbols): both EMAs start on the slow one's
+// first candle, and the signal is seeded with the SMA of the first lines.
+func TestMACDMatchesTALibFromTheFirstValue(t *testing.T) {
+	const fast, slow, signal = 3, 6, 4
+	closes := []float64{10, 14, 11, 9, 15, 12, 16, 21, 17, 19, 25, 21, 18, 23, 28, 24}
+	fastEMA := emaSeries(closes, fast, slow-1)
+	slowEMA := emaSeries(closes, slow, slow-1)
+	lines := make([]float64, len(closes))
+	for i := range closes {
+		lines[i] = fastEMA[i] - slowEMA[i]
+	}
+	firstSignal := slow - 1 + signal - 1
+	sig := emaSeries(lines, signal, firstSignal)
+
+	p := map[string]int{ParamFastPeriod: fast, ParamSlowPeriod: slow, ParamSignalPeriod: signal}
+	line, sigCalc := New(MACD, spec(p, OutputMACD)), New(MACD, spec(p, OutputMACDSignal))
+	for i, c := range closes {
+		line.Update(c)
+		sigCalc.Update(c)
+		gotLine, ready := line.Value()
+		gotSig, _ := sigCalc.Value()
+		if ready != (i >= firstSignal) {
+			t.Fatalf("candle %d: ready = %v", i, ready)
+		}
+		if ready && (!near(gotLine, lines[i]) || !near(gotSig, sig[i])) {
+			t.Fatalf("candle %d: macd %v signal %v, want %v %v", i, gotLine, gotSig, lines[i], sig[i])
+		}
 	}
 }

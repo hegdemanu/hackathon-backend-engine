@@ -3,8 +3,12 @@
 package indicator
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 // Calculator consumes closes and reports the latest value.
@@ -34,6 +38,8 @@ const (
 	ParamSlowPeriod   = "slow_period"
 	ParamSignalPeriod = "signal_period"
 	ParamSD           = "sd"
+	ParamSeriesType   = "series_type"
+	ParamMAType       = "ma_type"
 )
 
 // Output series of multi-output indicators, as the API names them.
@@ -54,29 +60,93 @@ const (
 	defaultMACDSlow     = 26
 	defaultMACDSignal   = 9
 	defaultBBandsPeriod = 20
-	defaultBBandsSD     = 2
+	defaultBBandsSD     = 2.0
+)
+
+// MaxPeriod is the longest period the stream accepts. Recursive indicators
+// (ema, rsi, macd) need history several times their period to converge to
+// the API's values, and the stream keeps a bounded history per series.
+const MaxPeriod = 200
+
+// Parameters the API accepts that the stream supports only at their default:
+// candles are built from tick prices, so only closes exist, and Bollinger
+// bands are around a simple moving average.
+const (
+	seriesTypeClose = "close"
+	maTypeSMA       = "sma"
 )
 
 // Spec selects an indicator's parameters and output series.
 type Spec struct {
 	// Output picks a series of a multi-output indicator; empty is the main one.
 	Output string
-	// Param returns an integer parameter, or def when it is absent.
-	Param func(name string, def int) int
+	// Params are the rule's parameters as the API spells them.
+	Params map[string]string
+}
+
+func (s Spec) period(name string, def int) int {
+	if v, err := strconv.Atoi(s.Params[name]); err == nil {
+		return v
+	}
+	return def
+}
+
+func (s Spec) number(name string, def float64) float64 {
+	if v, err := strconv.ParseFloat(s.Params[name], 64); err == nil {
+		return v
+	}
+	return def
+}
+
+// paramKind says how a parameter is validated.
+type paramKind int
+
+const (
+	periodParam paramKind = iota // a positive whole number of candles
+	numberParam                  // a positive number
+)
+
+// definition is everything the engine knows about one stream indicator.
+type definition struct {
+	params  map[string]paramKind
+	fixed   map[string]string // parameters accepted only at this value
+	outputs []string          // output series; the first is the default
+	build   func(Spec) Calculator
+}
+
+var closesOnly = map[string]string{ParamSeriesType: seriesTypeClose}
+
+func singlePeriod(name Name, def int, build func(int) Calculator) definition {
+	return definition{
+		params:  map[string]paramKind{ParamTimePeriod: periodParam},
+		fixed:   closesOnly,
+		outputs: []string{string(name)},
+		build:   func(s Spec) Calculator { return build(s.period(ParamTimePeriod, def)) },
+	}
 }
 
 // constructors is the one place a stream indicator is registered.
-var constructors = map[Name]func(Spec) Calculator{
-	SMA: func(s Spec) Calculator { return newSMA(s.Param(ParamTimePeriod, defaultPeriod)) },
-	EMA: func(s Spec) Calculator { return newEMA(s.Param(ParamTimePeriod, defaultPeriod)) },
-	RSI: func(s Spec) Calculator { return newRSI(s.Param(ParamTimePeriod, defaultRSIPeriod)) },
-	ROC: func(s Spec) Calculator { return newROC(s.Param(ParamTimePeriod, defaultPeriod)) },
-	MACD: func(s Spec) Calculator {
-		return newMACD(s.Param(ParamFastPeriod, defaultMACDFast), s.Param(ParamSlowPeriod, defaultMACDSlow),
-			s.Param(ParamSignalPeriod, defaultMACDSignal), s.Output)
+var constructors = map[Name]definition{
+	SMA: singlePeriod(SMA, defaultPeriod, func(n int) Calculator { return newSMA(n) }),
+	EMA: singlePeriod(EMA, defaultPeriod, func(n int) Calculator { return newEMA(n) }),
+	RSI: singlePeriod(RSI, defaultRSIPeriod, func(n int) Calculator { return newRSI(n) }),
+	ROC: singlePeriod(ROC, defaultPeriod, func(n int) Calculator { return newROC(n) }),
+	MACD: {
+		params:  map[string]paramKind{ParamFastPeriod: periodParam, ParamSlowPeriod: periodParam, ParamSignalPeriod: periodParam},
+		fixed:   closesOnly,
+		outputs: []string{OutputMACD, OutputMACDSignal, OutputMACDHist},
+		build: func(s Spec) Calculator {
+			return newMACD(s.period(ParamFastPeriod, defaultMACDFast), s.period(ParamSlowPeriod, defaultMACDSlow),
+				s.period(ParamSignalPeriod, defaultMACDSignal), s.Output)
+		},
 	},
-	BBands: func(s Spec) Calculator {
-		return newBBands(s.Param(ParamTimePeriod, defaultBBandsPeriod), float64(s.Param(ParamSD, defaultBBandsSD)), s.Output)
+	BBands: {
+		params:  map[string]paramKind{ParamTimePeriod: periodParam, ParamSD: numberParam},
+		fixed:   map[string]string{ParamSeriesType: seriesTypeClose, ParamMAType: maTypeSMA},
+		outputs: []string{OutputMiddleBand, OutputUpperBand, OutputLowerBand},
+		build: func(s Spec) Calculator {
+			return newBBands(s.period(ParamTimePeriod, defaultBBandsPeriod), s.number(ParamSD, defaultBBandsSD), s.Output)
+		},
 	},
 }
 
@@ -96,8 +166,62 @@ func SupportedNames() []string {
 	return names
 }
 
-// New returns a calculator for a supported indicator.
-func New(name Name, spec Spec) Calculator { return constructors[name](spec) }
+// Validate checks that the stream computes exactly what the API would for
+// spec, and says what to fix when it would not.
+func Validate(name Name, spec Spec) error {
+	def, ok := constructors[name]
+	if !ok {
+		return fmt.Errorf("indicator %q is not available on intraday intervals, which are computed on the stream; stream indicators: %s",
+			name, strings.Join(SupportedNames(), ", "))
+	}
+	if spec.Output != "" && !slices.Contains(def.outputs, spec.Output) {
+		return fmt.Errorf("%s has no output %q; outputs: %s", name, spec.Output, strings.Join(def.outputs, ", "))
+	}
+	for k, v := range spec.Params {
+		if want, ok := def.fixed[k]; ok {
+			if !strings.EqualFold(v, want) {
+				return fmt.Errorf("%s on the stream supports only %s=%s", name, k, want)
+			}
+			continue
+		}
+		kind, ok := def.params[k]
+		if !ok {
+			return fmt.Errorf("%s on the stream has no parameter %q; parameters: %s", name, k, def.paramNames())
+		}
+		if err := kind.check(k, v); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (k paramKind) check(name, v string) error {
+	if k == periodParam {
+		if n, err := strconv.Atoi(v); err != nil || n <= 0 || n > MaxPeriod {
+			return fmt.Errorf("%s must be a whole number from 1 to %d, got %q", name, MaxPeriod, v)
+		}
+		return nil
+	}
+	if f, err := strconv.ParseFloat(v, 64); err != nil || f <= 0 {
+		return fmt.Errorf("%s must be a positive number, got %q", name, v)
+	}
+	return nil
+}
+
+func (d definition) paramNames() string {
+	names := make([]string, 0, len(d.params)+len(d.fixed))
+	for k := range d.params {
+		names = append(names, k)
+	}
+	for k := range d.fixed {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+// New returns a calculator for a spec that passed Validate.
+func New(name Name, spec Spec) Calculator { return constructors[name].build(spec) }
 
 // smaCalc is a simple moving average over a ring buffer.
 type smaCalc struct {
@@ -239,21 +363,32 @@ func (r *rocCalc) Value() (float64, bool) {
 }
 
 // macdCalc is the difference of a fast and a slow EMA, with its signal line.
+// Like TA-Lib, both EMAs produce their first value on the same candle: the
+// fast one skips the closes before its window ends with the slow one's, so
+// the values match from the first one even without warm-up history.
 type macdCalc struct {
 	fast, slow, signal *emaCalc
+	fastSkip           int // closes left before the fast EMA starts
 	output             string
 	line               float64
 	ready              bool
 }
 
 func newMACD(fast, slow, signal int, output string) *macdCalc {
-	return &macdCalc{fast: newEMA(fast), slow: newEMA(slow), signal: newEMA(signal), output: output}
+	return &macdCalc{
+		fast: newEMA(fast), slow: newEMA(slow), signal: newEMA(signal),
+		fastSkip: max(slow-fast, 0), output: output,
+	}
 }
 
 // Update implements Calculator.
 func (m *macdCalc) Update(c float64) {
-	m.fast.Update(c)
 	m.slow.Update(c)
+	if m.fastSkip > 0 {
+		m.fastSkip--
+		return
+	}
+	m.fast.Update(c)
 	f, okF := m.fast.Value()
 	s, okS := m.slow.Value()
 	if !okF || !okS {

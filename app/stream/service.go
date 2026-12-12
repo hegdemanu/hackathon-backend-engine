@@ -30,6 +30,13 @@ const (
 // shardBuffer bounds the ticks queued per shard worker.
 const shardBuffer = 1024
 
+// Indicator warm-up retries: the API can publish a closed candle a few
+// seconds after the first tick of the next interval arrives.
+const (
+	warmAttempts   = 3
+	warmRetryDelay = 10 * time.Second
+)
+
 // EvalPrefix marks symbols that only get ticks from POST /eval/ticks.
 const EvalPrefix = "EVAL:"
 
@@ -113,11 +120,9 @@ func (s *Service) RuleAdded(r *rule.Rule) {
 		st, created := s.state(sym)
 		st.mu.Lock()
 		st.rules.add(&ruleRef{rule: r, active: s.isActive(r.ID, sym)})
-		cold := st.series.require(r)
+		st.series.require(r)
+		s.warmStale(st)
 		st.mu.Unlock()
-		for _, interval := range cold {
-			s.warmUp(st, interval)
-		}
 		newLive = newLive || (created && !strings.HasPrefix(sym, EvalPrefix))
 	}
 	if newLive {
@@ -160,23 +165,48 @@ func (s *Service) RuleDeleted(r *rule.Rule) {
 	}
 }
 
-// warmUp fetches history for a new candle series in the background. EVAL
-// symbols have no history by definition.
-func (s *Service) warmUp(st *symbolState, interval string) {
+// warmStale starts a warm-up for every stale candle series of a live
+// symbol. EVAL symbols have no history by definition. Callers hold st.mu.
+func (s *Service) warmStale(st *symbolState) {
 	if s.history == nil || strings.HasPrefix(st.symbol, EvalPrefix) {
 		return
 	}
-	go func() {
-		bars, err := s.history.Bars(s.historyCtx, st.symbol, interval, maxHistory)
+	for _, interval := range st.series.takeStale() {
+		go s.warmUp(st, interval)
+	}
+}
+
+// warmUp fetches closed candles for a series and merges them in. When the
+// API has not published the last closed candle yet, it asks again a little
+// later, a bounded number of times.
+func (s *Service) warmUp(st *symbolState, interval string) {
+	for attempt := 1; ; attempt++ {
+		bars, err := s.history.Bars(s.historyCtx, st.symbol, interval, maxHistory+1)
+		st.mu.Lock()
 		if err != nil {
+			st.series.warmFailed(interval)
+			st.mu.Unlock()
 			slog.Warn("indicator warm-up failed", "symbol", st.symbol, "interval", interval, "err", err)
 			return
 		}
-		st.mu.Lock()
-		defer st.mu.Unlock()
-		st.series.warm(interval, bars, s.now())
+		complete := st.series.warm(interval, bars, s.now())
 		st.dirty = true
-	}()
+		st.mu.Unlock()
+		if complete || attempt == warmAttempts {
+			return
+		}
+		select {
+		case <-s.historyCtx.Done():
+			return
+		case <-time.After(warmRetryDelay):
+		}
+		st.mu.Lock()
+		retry := st.series.claim(interval)
+		st.mu.Unlock()
+		if !retry {
+			return
+		}
+	}
 }
 
 func (s *Service) signal() {
@@ -241,6 +271,7 @@ func (s *Service) Ingest(t Tick) {
 		return
 	}
 	fired, changed := st.apply(t, s.now)
+	s.warmStale(st)
 	if len(fired) == 0 && len(changed) == 0 {
 		st.dirty = true // saved by the next Flush
 		return
@@ -488,7 +519,7 @@ type savedSymbol struct {
 }
 
 func (st *symbolState) saved() savedSymbol {
-	return savedSymbol{Last: st.last, Values: st.cur, Series: st.series.save()}
+	return savedSymbol{Last: st.last, Values: st.cur, Series: st.series.save(strings.HasPrefix(st.symbol, EvalPrefix))}
 }
 
 func (s *Service) loadSymbol(st *symbolState) {

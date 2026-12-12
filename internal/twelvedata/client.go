@@ -251,7 +251,9 @@ const intradayLayout = "2006-01-02 15:04:05"
 // Bars returns up to size intraday candles in UTC, oldest first. The last
 // one may still be open.
 func (c *Client) Bars(ctx context.Context, symbol, interval string, size int) ([]Bar, error) {
-	body, err := c.Get(ctx, endpointTimeSeries, map[string]string{
+	// Not cached: a warm-up repeated a few seconds later must see candles
+	// the API has published since.
+	body, err := c.fetch(ctx, endpointTimeSeries, map[string]string{
 		paramSymbol: symbol, paramInterval: interval, paramOutputSize: strconv.Itoa(size), paramTimezone: timezoneUTC,
 	})
 	if err != nil {

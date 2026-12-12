@@ -9,8 +9,13 @@ import (
 )
 
 // maxHistory bounds the closed candles kept per symbol and interval: enough
-// to warm up any indicator a rule may add later, and a fixed memory cost.
-const maxHistory = 500
+// for the longest indicator period to converge to the API's values, and a
+// fixed memory cost.
+const maxHistory = historyPerPeriod * indicator.MaxPeriod
+
+// historyPerPeriod is how many periods of history an indicator is warmed up
+// with: recursive ones (ema, rsi) then carry under 0.1% of their seed.
+const historyPerPeriod = 5
 
 // seriesSet builds candles from ticks for every interval the symbol's rules
 // use, and keeps their indicators up to date on each closed candle.
@@ -18,13 +23,23 @@ type seriesSet struct {
 	byInterval map[string]*series
 }
 
+// candle is a candle's start and its close (for the open one: latest price).
+type candle struct {
+	Start time.Time `json:"t"`
+	Close float64   `json:"c"`
+}
+
 type series struct {
-	interval  rule.Interval
-	openStart time.Time
-	openClose float64
-	hasOpen   bool
-	history   []float64 // closes of closed candles, oldest first
-	calcs     map[string]*calc
+	interval rule.Interval
+	open     candle
+	hasOpen  bool
+	history  []candle // closed candles, oldest first, at most maxHistory
+	calcs    map[string]*calc
+
+	// Warm-up bookkeeping, see takeStale, warm and markGap.
+	stale    bool      // history may miss candles the API has
+	warming  bool      // a warm-up request is in flight
+	warmedTo time.Time // the API was last asked for every candle before this
 }
 
 type calc struct {
@@ -32,20 +47,19 @@ type calc struct {
 	impl indicator.Calculator
 }
 
-func newCalc(ind rule.Indicator, history []float64) *calc {
-	impl := indicator.New(indicator.Name(ind.Name), indicator.Spec{Output: ind.Output, Param: ind.IntParam})
+func newCalc(ind rule.Indicator, history []candle) *calc {
+	impl := indicator.New(indicator.Name(ind.Name), indicator.Spec{Output: ind.Output, Params: ind.Params})
 	for _, c := range history {
-		impl.Update(c)
+		impl.Update(c.Close)
 	}
 	return &calc{ind: ind, impl: impl}
 }
 
 func newSeriesSet() *seriesSet { return &seriesSet{byInterval: map[string]*series{}} }
 
-// require adds candles and indicators for the rule's intraday indicators and
-// returns the intervals that have no history yet.
-func (ss *seriesSet) require(r *rule.Rule) []string {
-	var cold []string
+// require adds candles and indicators for the rule's intraday indicators. A
+// new series is stale until it is warmed up.
+func (ss *seriesSet) require(r *rule.Rule) {
 	r.Condition.Operands(func(op rule.Operand) {
 		ind, ok := op.(rule.Indicator)
 		if !ok || ind.Interval.Daily {
@@ -53,42 +67,85 @@ func (ss *seriesSet) require(r *rule.Rule) []string {
 		}
 		s := ss.byInterval[ind.Interval.Name]
 		if s == nil {
-			s = &series{interval: ind.Interval, calcs: map[string]*calc{}}
+			s = &series{interval: ind.Interval, calcs: map[string]*calc{}, stale: true}
 			ss.byInterval[ind.Interval.Name] = s
-			cold = append(cold, ind.Interval.Name)
 		}
 		if s.calcs[ind.Key()] == nil {
 			s.calcs[ind.Key()] = newCalc(ind, s.history)
 		}
 	})
-	return cold
 }
 
-// warm seeds an interval's history with closed candles from the API, so
-// indicators are ready at once instead of after hundreds of live candles.
-// Candles closed locally while the request was in flight are kept.
-func (ss *seriesSet) warm(interval string, bars []twelvedata.Bar, now time.Time) {
-	s := ss.byInterval[interval]
-	if s == nil {
-		return
-	}
-	// Live candles cover the last len(history) intervals before the open one.
-	cutoff := now.UTC().Truncate(s.interval.Duration)
-	if s.hasOpen {
-		cutoff = s.openStart
-	}
-	cutoff = cutoff.Add(-time.Duration(len(s.history)) * s.interval.Duration)
-	seeded := make([]float64, 0, maxHistory)
-	for _, b := range bars {
-		if b.Start.Before(cutoff) {
-			seeded = append(seeded, b.Close)
+// takeStale returns the intervals that need a warm-up and marks them as
+// warming, so each has at most one request in flight.
+func (ss *seriesSet) takeStale() []string {
+	var out []string
+	for name, s := range ss.byInterval {
+		if s.stale && !s.warming {
+			s.stale, s.warming = false, true
+			out = append(out, name)
 		}
 	}
-	s.history = append(seeded, s.history...)
+	return out
+}
+
+// claim marks an interval as warming for a retry, unless another warm-up
+// is already in flight.
+func (ss *seriesSet) claim(interval string) bool {
+	s := ss.byInterval[interval]
+	if s == nil || s.warming {
+		return false
+	}
+	s.stale, s.warming = false, true
+	return true
+}
+
+// warmFailed ends a warm-up that got no candles; a later gap asks again.
+func (ss *seriesSet) warmFailed(interval string) {
+	if s := ss.byInterval[interval]; s != nil {
+		s.warming = false
+	}
+}
+
+// warm merges closed candles from the API into the interval's history, so
+// indicators match the API at once instead of after hundreds of live
+// candles. The API is the source of truth for every candle it returns;
+// candles closed locally after its newest one are kept. It reports whether
+// the history now reaches the open candle with nothing missing at the end:
+// false when the API has not published the last closed candle yet.
+func (ss *seriesSet) warm(interval string, bars []twelvedata.Bar, now time.Time) bool {
+	s := ss.byInterval[interval]
+	if s == nil {
+		return true
+	}
+	s.warming = false
+	boundary := now.UTC().Truncate(s.interval.Duration)
+	if s.hasOpen {
+		boundary = s.open.Start
+	}
+	merged := make([]candle, 0, maxHistory)
+	for _, b := range bars {
+		if b.Start.Before(boundary) { // the API's newest candle may still be open
+			merged = append(merged, candle{Start: b.Start, Close: b.Close})
+		}
+	}
+	var newestAPI time.Time
+	if n := len(merged); n > 0 {
+		newestAPI = merged[n-1].Start
+	}
+	for _, c := range s.history {
+		if c.Start.After(newestAPI) {
+			merged = append(merged, c)
+		}
+	}
+	s.history = merged
 	s.trim()
+	s.warmedTo = boundary
 	for key, c := range s.calcs {
 		s.calcs[key] = newCalc(c.ind, s.history)
 	}
+	n := len(s.history)
+	return n > 0 && !s.history[n-1].Start.Add(s.interval.Duration).Before(boundary)
 }
 
 // update feeds a tick and writes indicator values into snap.
@@ -97,13 +154,15 @@ func (ss *seriesSet) update(t Tick, snap rule.MapSnapshot) {
 		start := t.Time.UTC().Truncate(s.interval.Duration)
 		switch {
 		case !s.hasOpen:
-			s.openStart, s.openClose, s.hasOpen = start, t.Price, true
-		case start.After(s.openStart):
+			s.markGap(start)
+			s.open, s.hasOpen = candle{Start: start, Close: t.Price}, true
+		case start.After(s.open.Start):
 			// The first tick of the next interval closes the open candle.
-			s.close(s.openClose)
-			s.openStart, s.openClose = start, t.Price
+			s.close(s.open)
+			s.markGap(start)
+			s.open = candle{Start: start, Close: t.Price}
 		default:
-			s.openClose = t.Price
+			s.open.Close = t.Price
 		}
 		for key, c := range s.calcs {
 			if v, ok := c.impl.Value(); ok {
@@ -113,11 +172,26 @@ func (ss *seriesSet) update(t Tick, snap rule.MapSnapshot) {
 	}
 }
 
-func (s *series) close(price float64) {
-	s.history = append(s.history, price)
+// markGap marks the series stale when candles are missing between the last
+// closed one and the one opening at start, and the API may have them because
+// they are not older than what it was last asked for. So a gap the API has
+// too, such as a quiet minute, costs one request, not one per tick.
+func (s *series) markGap(start time.Time) {
+	n := len(s.history)
+	if n == 0 {
+		return
+	}
+	missingFrom := s.history[n-1].Start.Add(s.interval.Duration)
+	if missingFrom.Before(start) && !missingFrom.Before(s.warmedTo) {
+		s.stale = true
+	}
+}
+
+func (s *series) close(c candle) {
+	s.history = append(s.history, c)
 	s.trim()
-	for _, c := range s.calcs {
-		c.impl.Update(price)
+	for _, calc := range s.calcs {
+		calc.impl.Update(c.Close)
 	}
 }
 
@@ -132,25 +206,32 @@ type savedSeries struct {
 }
 
 type savedInterval struct {
-	OpenStart time.Time `json:"open_start"`
-	OpenClose float64   `json:"open_close"`
-	HasOpen   bool      `json:"has_open"`
-	History   []float64 `json:"history"`
+	Open    candle   `json:"open"`
+	HasOpen bool     `json:"has_open"`
+	Candles []candle `json:"candles"`
 }
 
-func (ss *seriesSet) save() *savedSeries {
+// save returns the state to persist. Closed candles are kept only when asked:
+// a live symbol fetches them from the API again after a restart, which also
+// covers the downtime, so its state stays small enough to save every second.
+func (ss *seriesSet) save(withHistory bool) *savedSeries {
 	if len(ss.byInterval) == 0 {
 		return nil
 	}
 	out := &savedSeries{Intervals: map[string]savedInterval{}}
 	for name, s := range ss.byInterval {
-		out.Intervals[name] = savedInterval{s.openStart, s.openClose, s.hasOpen, s.history}
+		si := savedInterval{Open: s.open, HasOpen: s.hasOpen}
+		if withHistory {
+			si.Candles = s.history
+		}
+		out.Intervals[name] = si
 	}
 	return out
 }
 
 // restore loads saved candles; indicators are rebuilt from the history when
-// rules require them.
+// rules require them. A restored series is stale, so a live symbol fetches
+// the candles that closed while the engine was down.
 func (ss *seriesSet) restore(saved *savedSeries) {
 	if saved == nil {
 		return
@@ -161,8 +242,8 @@ func (ss *seriesSet) restore(saved *savedSeries) {
 			continue
 		}
 		ss.byInterval[name] = &series{
-			interval: iv, openStart: si.OpenStart, openClose: si.OpenClose, hasOpen: si.HasOpen,
-			history: si.History, calcs: map[string]*calc{},
+			interval: iv, open: si.Open, hasOpen: si.HasOpen,
+			history: si.Candles, calcs: map[string]*calc{}, stale: true,
 		}
 	}
 }

@@ -187,10 +187,6 @@ func parseIndicator(raw json.RawMessage) (Operand, error) {
 	if !ok {
 		return nil, fmt.Errorf("unsupported interval %q, supported: %s", ivName, intervalNames())
 	}
-	if !iv.Daily && !indicator.Supported(indicator.Name(name)) {
-		return nil, fmt.Errorf("indicator %q is not available on intraday interval %s; stream indicators: %s",
-			name, ivName, strings.Join(indicator.SupportedNames(), ", "))
-	}
 	ind := Indicator{Name: name, Interval: iv, Params: map[string]string{}}
 	for k, v := range obj {
 		switch k {
@@ -219,6 +215,11 @@ func parseIndicator(raw json.RawMessage) (Operand, error) {
 			return nil, fmt.Errorf("parameter %q must be a number or a string", k)
 		}
 	}
+	if !iv.Daily {
+		if err := indicator.Validate(indicator.Name(name), indicator.Spec{Output: ind.Output, Params: ind.Params}); err != nil {
+			return nil, fmt.Errorf("on interval %s: %w", ivName, err)
+		}
+	}
 	ind.key = ind.buildKey()
 	return ind, nil
 }
@@ -245,15 +246,6 @@ func (i Indicator) Key() string { return i.key }
 
 // Resolve implements Operand.
 func (i Indicator) Resolve(s Snapshot) (float64, bool) { return s.Value(i.key) }
-
-// IntParam returns a numeric parameter, or def when it is absent.
-func (i Indicator) IntParam(name string, def int) int {
-	var n float64
-	if _, err := fmt.Sscanf(i.Params[name], "%g", &n); err != nil || n <= 0 {
-		return def
-	}
-	return int(n)
-}
 
 func intervalNames() string {
 	names := make([]string, 0, len(Intervals))
