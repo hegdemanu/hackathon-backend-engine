@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bg-manu/alertengine/app/indicator"
+	"github.com/hegdemanu/hackathon-backend/app/indicator"
 )
 
 // Snapshot is the market state an operand is resolved against: the latest

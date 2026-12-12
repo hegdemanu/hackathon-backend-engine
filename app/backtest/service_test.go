@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bg-manu/alertengine/app/rule"
-	"github.com/bg-manu/alertengine/internal/twelvedata"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 )
 
 // fixture serves the public eval candles, captured from Twelve Data.

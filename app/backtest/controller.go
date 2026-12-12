@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/bg-manu/alertengine/app/rule"
-	"github.com/bg-manu/alertengine/internal/apperr"
-	"github.com/bg-manu/alertengine/internal/httpx"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/gin-gonic/gin"
 )
 

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bg-manu/alertengine/app/alert"
-	"github.com/bg-manu/alertengine/app/rule"
-	"github.com/bg-manu/alertengine/internal/apperr"
-	"github.com/bg-manu/alertengine/internal/store"
+	"github.com/hegdemanu/hackathon-backend/app/alert"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/store"
 	bolt "go.etcd.io/bbolt"
 )
 

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bg-manu/alertengine/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 )
 
 // Limits on a single rule.

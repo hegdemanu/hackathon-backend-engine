@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/bg-manu/alertengine/cmd"
+	"github.com/hegdemanu/hackathon-backend/cmd"
 )
 
 func main() {

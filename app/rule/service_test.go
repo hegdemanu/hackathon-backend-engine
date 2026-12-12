@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bg-manu/alertengine/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 )
 
 func TestParseRule(t *testing.T) {

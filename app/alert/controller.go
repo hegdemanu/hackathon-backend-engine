@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/bg-manu/alertengine/internal/apperr"
-	"github.com/bg-manu/alertengine/internal/httpx"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/gin-gonic/gin"
 )
 

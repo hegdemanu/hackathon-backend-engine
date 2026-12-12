@@ -1,4 +1,4 @@
-module github.com/bg-manu/alertengine
+module github.com/hegdemanu/hackathon-backend
 
 go 1.26.0
 

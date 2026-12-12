@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 
-	"github.com/bg-manu/alertengine/internal/loadtest"
+	"github.com/hegdemanu/hackathon-backend/internal/loadtest"
 	"github.com/spf13/cobra"
 )
 

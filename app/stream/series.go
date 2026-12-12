@@ -3,9 +3,9 @@ package stream
 import (
 	"time"
 
-	"github.com/bg-manu/alertengine/app/indicator"
-	"github.com/bg-manu/alertengine/app/rule"
-	"github.com/bg-manu/alertengine/internal/twelvedata"
+	"github.com/hegdemanu/hackathon-backend/app/indicator"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 )
 
 // maxHistory bounds the closed candles kept per symbol and interval: enough

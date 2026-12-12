@@ -159,11 +159,7 @@ func (f *Feed) session(ctx context.Context) error {
 			lastMsg = time.Now()
 			switch m.Event {
 			case eventPrice:
-				ts := time.Now().UTC()
-				if m.Timestamp > 0 {
-					ts = time.UnixMilli(int64(m.Timestamp * 1000)).UTC()
-				}
-				f.svc.Submit(Tick{Symbol: m.Symbol, Price: m.Price, Time: ts, Received: time.Now()})
+				f.svc.Submit(liveTick(m, time.Now().UTC()))
 			case eventSubscribe:
 				slog.Info("websocket subscribe", "status", m.Status, "success", string(m.Success), "fails", string(m.Fails))
 			case eventHeartbeat:
@@ -177,6 +173,17 @@ func (f *Feed) session(ctx context.Context) error {
 }
 
 var errStale = errors.New("websocket went quiet")
+
+// liveTick stamps a provider price with its arrival time. Twelve Data's
+// timestamps are rounded down to the minute, so the arrival time is the most
+// precise tick time we have; it is never earlier than the provider's.
+func liveTick(m wsMessage, received time.Time) Tick {
+	at := received
+	if provider := time.UnixMilli(int64(m.Timestamp * 1000)).UTC(); provider.After(at) {
+		at = provider
+	}
+	return Tick{Symbol: m.Symbol, Price: m.Price, Time: at, Received: received}
+}
 
 func (f *Feed) send(ctx context.Context, conn *websocket.Conn, action string, symbols []string) error {
 	if len(symbols) == 0 {

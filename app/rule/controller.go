@@ -3,7 +3,7 @@ package rule
 import (
 	"net/http"
 
-	"github.com/bg-manu/alertengine/internal/httpx"
+	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/gin-gonic/gin"
 )
 

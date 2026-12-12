@@ -88,3 +88,4 @@ A new operator is one entry in `operators` (`app/rule/condition.go`). A new oper
 - Multi-output indicators use the series named like the indicator (`macd`, `middle_band`) unless the operand sets `"output"`.
 - A rule that mixes intraday indicators with `1day` indicators or fields is rejected. Price-only rules run on both the stream and backtests.
 - Daily rules are backtested; live daily alerting is not built yet.
+- Twelve Data's WebSocket timestamps are rounded down to the minute, so a live tick's `triggered_at` is its arrival time (never earlier than the provider's timestamp). Eval ticks keep their own timestamps.

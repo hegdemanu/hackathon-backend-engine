@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/bg-manu/alertengine/app/alert"
-	"github.com/bg-manu/alertengine/internal/apperr"
-	"github.com/bg-manu/alertengine/internal/httpx"
+	"github.com/hegdemanu/hackathon-backend/app/alert"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/httpx"
 	"github.com/gin-gonic/gin"
 )
 

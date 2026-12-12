@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bg-manu/alertengine/app/alert"
-	"github.com/bg-manu/alertengine/app/rule"
-	"github.com/bg-manu/alertengine/internal/apperr"
-	"github.com/bg-manu/alertengine/internal/twelvedata"
+	"github.com/hegdemanu/hackathon-backend/app/alert"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
+	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 	bolt "go.etcd.io/bbolt"
 )
 

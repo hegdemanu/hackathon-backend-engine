@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bg-manu/alertengine/app/rule"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
 )
 
 // TestThresholdIndexMatchesFullScan checks the index fires exactly the

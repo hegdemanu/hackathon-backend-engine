@@ -17,10 +17,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bg-manu/alertengine/app/alert"
-	"github.com/bg-manu/alertengine/app/rule"
-	"github.com/bg-manu/alertengine/app/stream"
-	"github.com/bg-manu/alertengine/internal/store"
+	"github.com/hegdemanu/hackathon-backend/app/alert"
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/app/stream"
+	"github.com/hegdemanu/hackathon-backend/internal/store"
 	bolt "go.etcd.io/bbolt"
 )
 
