@@ -3,6 +3,7 @@ package rule
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"testing"
 )
@@ -53,6 +54,10 @@ func TestProgramMatchesTree(t *testing.T) {
 			}
 			return slots[key]
 		})
+		keys := make([]string, len(slots))
+		for key, slot := range slots {
+			keys[slot] = key
+		}
 		for range 20 {
 			cur, curMap := randomValues(rng, slots)
 			prev, prevMap := randomValues(rng, slots)
@@ -63,8 +68,14 @@ func TestProgramMatchesTree(t *testing.T) {
 			if prevMap != nil {
 				prevSnap = prevMap
 			}
-			if got, want := prog.Eval(cur, prev), c.Evaluate(curMap, prevSnap, nil); got != want {
+			treeValues := map[string]float64{}
+			if got, want := prog.Eval(cur, prev), c.Evaluate(curMap, prevSnap, treeValues); got != want {
 				t.Fatalf("%s\ncur %v prev %v: program %v, tree %v", raw, curMap, prevMap, got, want)
+			}
+			progValues := map[string]float64{}
+			prog.Record(cur, func(slot int32) string { return keys[slot] }, progValues)
+			if !maps.Equal(progValues, treeValues) {
+				t.Fatalf("%s\ncur %v: program records %v, tree %v", raw, curMap, progValues, treeValues)
 			}
 		}
 	}

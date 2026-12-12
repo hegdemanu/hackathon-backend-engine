@@ -318,9 +318,28 @@ G-SYMBOLS (4x users on 4x symbols keeps at least 75% of ticks/s) still fails on 
 | Build | Mac G-SYMBOLS | Linux, 4 cores |
 | --- | --- | --- |
 | engine 14237dd | x0.65 | |
-| append-log 8224e55 (shipped in main) | x0.69 | x0.77, pass |
-| append-log follow-up d02c7bc (branch `append-log-speedup`, not merged) | x0.71 to x0.73 | |
+| append-log 8224e55 | x0.69 | x0.77, pass |
+| append-log follow-up d02c7bc (shipped in main, live as Fly v21) | x0.71 to x0.73 | |
 
 In the d02c7bc runs every other gate passed: G-SYMBOLS-EVAL x0.85 to x0.91, G-STORM exactly once with p99 7 ms, G-RESTART 2.5 to 3.6 s, G-TARGET p99 15 to 22 ms, G-PROFILE 4%. The append-only log removed the storage cost. What remains is GC and allocation pressure on the alert-firing path: on the Mac, madvise and span scanning are the top functions. It is not the B-tree writes. The tick path alone (G-SYMBOLS-EVAL) is flat.
 
-Next step: cut allocations when a rule fires (reuse the per-tick value maps and alert structs), then rerun G-SYMBOLS on the Mac. The `append-log-speedup` branch starts this by reading a firing rule's values from its compiled program.
+The shipped build includes d02c7bc, which reads a firing rule's values from its compiled program. Next step: cut the remaining allocations when a rule fires (reuse the per-tick value maps and alert structs), then rerun G-SYMBOLS.
+
+## Linux VM run (12 Dec, 14:30–14:43 UTC)
+
+Ubuntu 24.04.5 LTS, kernel 6.18.44, 4 vCPU Intel Xeon @ 2.10 GHz, 15 GB RAM, Go 1.26.12.
+Command: `python3 evals/qa/profile_gate.py --engine-dir . --cores 1,2,4`
+
+| Gate | append-log 8224e55 (main 6572146 write path) | append-log-speedup d02c7bc (cores 2,4) |
+|---|---|---|
+| 4-core ticks/s | 567,661 | 600,212 |
+| G-CORES | pass, x3.04 1→4 cores (76%) | pass, x2.03 2→4 cores |
+| G-SYMBOLS (bar x0.75) | fail, x0.74 (x0.77 an hour earlier on the same kind of VM) | fail, x0.73 |
+| G-SYMBOLS-EVAL | pass, x0.87 | pass, x0.78 |
+| G-MEMORY | pass, 1,159 B/rule, x1.00 | pass, x1.00 |
+| G-TARGET (1M users, 5k ticks/s) | pass, p99 3.0 ms | pass, p99 3.5 ms |
+| G-HOT | pass, p99 3.9 ms | pass, p99 3.3 ms |
+| G-STORM (100k exactly once) | pass, p99 0.74 ms | not finished by the cutoff |
+| G-PROFILE | pass: hottest engine fn 1.7%, lock wait 0.6%, Go runtime/GC 47% | not finished by the cutoff |
+
+G-SYMBOLS sits at the bar on Linux (x0.73–0.77 across runs); the remaining loss is Go GC and JSON on the firing path.
