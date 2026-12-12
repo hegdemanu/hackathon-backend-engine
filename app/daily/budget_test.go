@@ -199,7 +199,7 @@ func TestDailyLoadStaysWithinCredits(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	loader := NewLoader(twelvedata.NewClient(srv.URL, fakeAPIKey, limiter, clk))
 	loader.now = clk.Now
-	w := NewWorker(loader, NewRepository(db), time.Hour, loadConcurrency)
+	w := NewWorker(loader, NewRepository(db, newAlerts(t, db)), time.Hour, loadConcurrency)
 	w.now = clk.Now
 
 	plan := newLoadPlan(t)
@@ -259,7 +259,7 @@ func sum(calls map[string]int) int {
 // assertAlerts checks that every rule fired exactly once.
 func assertAlerts(t *testing.T, db *bolt.DB, want int) {
 	t.Helper()
-	repo := alert.NewRepository(db)
+	repo := newAlerts(t, db)
 	got := 0
 	for u := range loadUsers {
 		alerts, err := repo.Since(fmt.Sprintf("user%d", u), time.Time{}, alertsPageSize)

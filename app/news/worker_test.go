@@ -85,7 +85,7 @@ func newsRule(t *testing.T, id string) *rule.Rule {
 // fired returns the alerted item headlines per rule.
 func fired(t *testing.T, db *bolt.DB) map[string][]string {
 	t.Helper()
-	alerts, err := alert.NewRepository(db).Since(testUser, time.Time{}, 1000)
+	alerts, err := newAlerts(t, db).Since(testUser, time.Time{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestNewsFiresOncePerFreshItem(t *testing.T) {
 		item("n2", created.Add(time.Hour), "Apple opens a store"),
 		item("n1", created.Add(-time.Hour), "Old news"),
 	)
-	w := NewWorker(src, NewRepository(db), time.Minute, 2)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 2)
 	w.RuleAdded(newsRule(t, "all"))
 	w.RuleAdded(mustRule(t, "earn", `{"symbols":["AAPL"],"event":{"type":"news","match":"EARNINGS"}}`))
 
@@ -125,7 +125,7 @@ func TestNewsLatePublishedItemFires(t *testing.T) {
 	db := newDB(t)
 	src := &fakeNews{}
 	src.set(item("old", created.Add(-time.Hour), "Already out"))
-	w := NewWorker(src, NewRepository(db), time.Minute, 1)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 1)
 	w.RuleAdded(newsRule(t, "r"))
 	ctx := context.Background()
 	w.pollAll(ctx)
@@ -144,7 +144,7 @@ func TestNewsLatePublishedItemFires(t *testing.T) {
 func TestNewsBackfillNeverFires(t *testing.T) {
 	db := newDB(t)
 	src := &fakeNews{}
-	w := NewWorker(src, NewRepository(db), time.Minute, 1)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 1)
 	w.RuleAdded(newsRule(t, "r"))
 	ctx := context.Background()
 	w.pollAll(ctx)
@@ -169,7 +169,7 @@ func TestNewsSurvivesRestart(t *testing.T) {
 	)
 
 	db := openDB(t, path)
-	w := NewWorker(src, NewRepository(db), time.Minute, 1)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 1)
 	w.RuleAdded(newsRule(t, "r"))
 	w.pollAll(ctx)
 	if err := db.Close(); err != nil {
@@ -183,7 +183,7 @@ func TestNewsSurvivesRestart(t *testing.T) {
 	)
 	db = openDB(t, path)
 	t.Cleanup(func() { _ = db.Close() })
-	w = NewWorker(src, NewRepository(db), time.Minute, 1)
+	w = NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 1)
 	w.RuleAdded(newsRule(t, "r"))
 	w.pollAll(ctx)
 
@@ -204,7 +204,7 @@ func TestNewsPagesBackToLastPoll(t *testing.T) {
 		items[i] = item(fmt.Sprintf("n%d", burst-i), created.Add(time.Duration(burst-i)*time.Minute), "burst")
 	}
 	src.set(items...)
-	w := NewWorker(src, NewRepository(db), time.Minute, 1)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 1)
 	w.RuleAdded(newsRule(t, "r"))
 	ctx := context.Background()
 
@@ -226,7 +226,7 @@ func TestNewsPagesBackToLastPoll(t *testing.T) {
 func TestNewsDeletedRuleStopsAndForgets(t *testing.T) {
 	db := newDB(t)
 	src := &fakeNews{}
-	w := NewWorker(src, NewRepository(db), time.Minute, 1)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Minute, 1)
 	r := newsRule(t, "r")
 	w.RuleAdded(r)
 	ctx := context.Background()
@@ -254,7 +254,7 @@ func TestNewsNewRulePollsImmediately(t *testing.T) {
 	db := newDB(t)
 	src := &fakeNews{}
 	src.set(item("n1", created.Add(time.Hour), "Fresh"))
-	w := NewWorker(src, NewRepository(db), time.Hour, 1)
+	w := NewWorker(src, NewRepository(db, newAlerts(t, db)), time.Hour, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})

@@ -17,10 +17,16 @@ type state struct {
 }
 
 // Repository stores daily rule state.
-type Repository struct{ db *bolt.DB }
+type Repository struct {
+	db     *bolt.DB
+	alerts *alert.Repository
+}
 
-// NewRepository returns a daily state repository on db.
-func NewRepository(db *bolt.DB) *Repository { return &Repository{db: db} }
+// NewRepository returns a daily state repository on db that saves alerts to
+// alerts.
+func NewRepository(db *bolt.DB, alerts *alert.Repository) *Repository {
+	return &Repository{db: db, alerts: alerts}
+}
 
 func stateKey(ruleID, sym string) []byte { return []byte(ruleID + "\x00" + sym) }
 
@@ -45,7 +51,7 @@ func (r *Repository) save(ruleID, sym string, st state, fired *alert.Alert) erro
 	}
 	return r.db.Update(func(tx *bolt.Tx) error {
 		if fired != nil {
-			if err := alert.Insert(tx, fired); err != nil {
+			if err := r.alerts.Insert(tx, fired); err != nil {
 				return err
 			}
 		}

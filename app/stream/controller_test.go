@@ -14,7 +14,7 @@ func TestEvalTicksEndpoint(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	NewController(NewService(db)).Register(r)
+	NewController(NewService(db, newAlerts(t, db))).Register(r)
 
 	tests := []struct {
 		name    string

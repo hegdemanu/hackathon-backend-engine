@@ -131,6 +131,7 @@ sequenceDiagram
 | --- | --- | --- |
 | A tick only checks its own symbol's rules | router by symbol hash → shard worker → per-symbol rule set; price-vs-constant rules found by binary search in a sorted threshold index | 5 |
 | Exactly one alert per firing, also after `kill -9` | the alert and the per-(rule, symbol) active flag are written in the same bbolt transaction; a rule fires only on a false → true edge | 2, 3 |
+| Alert writes stay flat as users and symbols grow | alerts append to one log bucket keyed by a global sequence (bbolt appends cost about a tenth of random-key puts, and the cost does not grow with the tree; see `docs/QA_GATES.md`, boltbench). `GET /alerts?since=` reads an in-memory per-user index of (detected_at, seq), 16 bytes per alert, rebuilt from the log's record headers at startup; active flags are keyed by (symbol, rule) so one tick's flags share pages | 5 |
 | `/eval/ticks` is not a separate code path | it enters the same router as WebSocket ticks; only the time source differs (tick timestamps instead of the wall clock) | 2, 4 |
 | Stream recovers within 30 s | WebSocket reconnect within 5 s; rules and state are loaded from bbolt at start | 3 |
 | Indicators match the API | candles built from ticks, indicators updated incrementally, warmed up from 500 `/time_series` candles | 4 |

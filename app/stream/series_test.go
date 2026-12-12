@@ -131,7 +131,7 @@ func (f *fakeHistory) Bars(context.Context, string, string, int) ([]twelvedata.B
 
 func TestLiveIndicatorWarmsUpFromHistory(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "db"))
-	svc := NewService(db)
+	svc := NewService(db, newAlerts(t, db))
 	now := t0.Add(3*time.Minute + time.Second)
 	svc.now = func() time.Time { return now }
 	src := &fakeHistory{bars: minuteBars(t0, 10, 12, 14, 99)} // 15:03 is still open
