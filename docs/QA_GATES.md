@@ -235,6 +235,41 @@ Random keys in one B-tree cost about 10x more than appends, and the cost grows a
 appends stay flat. That makes the remaining loss a choice in how the engine keys its writes, not a
 limit of the disk or of Go.
 
+## Final pre-freeze results (build ea208ad, Dec 12, about 12:45 UTC)
+
+Live engine `buoyant-pebble-180.fly.dev`, Python and Rust in agreement:
+
+| Suite | Result |
+| --- | --- |
+| Public evals (`run_evals.py` and Rust) | 25/25: validation 8/8, crud 5/5, daily 13/13, fundamentals 3/3, stream 9/9 (Rust 10/10 with S-LATENCY, max lag 0.0 ms), Rust ticks 5/5; Levels 1 and 2 pass |
+| QA validation | 41/41 |
+| QA contract | 21/21 |
+| QA ticks | 84/84 (892 exact alerts) |
+| QA latency | not judged: 511 ms round trip from Dubai, over the 25 ms limit |
+
+`profile_gate.py` on the Mac (arm64), cores 1 and 4:
+
+| Gate | Result |
+| --- | --- |
+| G-CORES | pass: 213.7k to 703.7k ticks/s, x3.29 (82%) |
+| G-SYMBOLS | **fail, known limit**: 703.7k to 478.0k ticks/s (x0.68 against x0.75) |
+| G-SYMBOLS-EVAL | pass: 1.47M to 1.40M ticks/s (x0.95) |
+| G-MEMORY | pass: 1,122 to 1,123 bytes per rule |
+| G-TARGET | pass: 1M users on 5,000 symbols at 5,000 ticks/s, p99 16.7 ms, 1,105 bytes per rule |
+| G-HOT | pass: p99 71.7 ms |
+| G-STORM | pass: 100,000 alerts exactly once, p99 8.0 ms |
+| G-RESTART | pass: 1M rules serving after 2.3 s |
+| G-PROFILE | pass: hottest engine function 3.0%, lock waiting 6.1% |
+
+**G-SYMBOLS, root cause:** checking rules scales with symbols (G-SYMBOLS-EVAL x0.95). The loss is
+in saving alerts and active flags. Alerts are keyed by (user, time) and active flags by
+(rule, symbol), so each batch writes to random places in one bbolt B-tree. `boltbench/` shows such
+writes cost about 10x an append and slow down as the tree grows. **Planned fix** (skipped for the
+freeze): an append-only write path. Alerts and flag changes would go into one bucket keyed by a
+global sequence, in the same transaction to keep exactly once, with per-user reads served from an
+index built from it. State would be keyed by (symbol, rule), and symbol snapshots written less
+often than every batch.
+
 ## Real-world failure modes behind the cases
 
 From Twelve Data's own docs and issue tracker, and from incidents at other alerting and trading
