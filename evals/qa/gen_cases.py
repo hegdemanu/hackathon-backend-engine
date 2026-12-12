@@ -202,7 +202,32 @@ def hand_cases():
              [rule("r", leaf(ind("sma", 2), "crosses_above", ind("sma", 4)))],
              [post(ticks("$A", [100] * 12 + [90] * 6 + [110] * 9 + [110]))]),
     ]
-    return cases + output_cases()
+    return cases + output_cases() + faq_cases()
+
+
+MINUTE = 60
+
+
+def faq_cases():
+    """The organisers' FAQ answers of Dec 12."""
+    # (3) An interval without ticks makes no candle, as for a real symbol: minutes 2 and 3 are
+    # empty, so the tick at minute 4 closes minute 1 (110) and sma(2) is 105, not 110.
+    gap = [{"symbol": "$A", "price": p, "t": m * MINUTE} for m, p in ((0, 100), (1, 110), (4, 90), (5, 90))]
+    # (5) sma(2) crosses 100 when the minute-3 candle closes, on the first tick of minute 4.
+    cross = [99] * 6 + [102] * 3 + [104, 106, 106] + [106] * 3
+    return [
+        case("Q-FAQ-GAP-01", "faq", "a minute with no ticks makes no candle: sma(2) skips the gap",
+             [rule("above", leaf(ind("sma", 2), "gt", value(107))), rule("below", leaf(ind("sma", 2), "lt", value(106)))],
+             [post(gap)]),
+        case("Q-FAQ-WARM-01", "faq", "every comparison with an indicator is false until it has enough candles",
+             [rule("pos", leaf(ind("sma", 3), "gt", value(0))), rule("neg", leaf(ind("sma", 3), "lt", value(0))),
+              rule("price", leaf(PRICE, "gt", ind("sma", 3)))],
+             [post(ticks("$A", [100] * 9 + [101] * 3))]),
+        case("Q-FAQ-CROSS-01", "faq", "an indicator crossing inside all is true only on the tick that closes the candle",
+             [rule("any_price", {"all": [leaf(ind("sma", 2), "crosses_above", value(100)), leaf(PRICE, "gt", value(0))]}),
+              rule("later_price", {"all": [leaf(ind("sma", 2), "crosses_above", value(100)), leaf(PRICE, "gt", value(105))]})],
+             [post(ticks("$A", cross))]),
+    ]
 
 
 BB_PERIOD = 5

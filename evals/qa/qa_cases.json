@@ -13657,6 +13657,423 @@
    }
   },
   {
+   "id": "Q-FAQ-GAP-01",
+   "category": "faq",
+   "description": "a minute with no ticks makes no candle: sma(2) skips the gap",
+   "rules": [
+    {
+     "key": "above",
+     "user": "u1",
+     "rule": {
+      "name": "above",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1min",
+         "time_period": 2
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 107
+       }
+      }
+     }
+    },
+    {
+     "key": "below",
+     "user": "u1",
+     "rule": {
+      "name": "below",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1min",
+         "time_period": 2
+        }
+       },
+       "op": "lt",
+       "right": {
+        "value": 106
+       }
+      }
+     }
+    }
+   ],
+   "steps": [
+    {
+     "post": [
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 0
+      },
+      {
+       "symbol": "$A",
+       "price": 110,
+       "t": 60
+      },
+      {
+       "symbol": "$A",
+       "price": 90,
+       "t": 240
+      },
+      {
+       "symbol": "$A",
+       "price": 90,
+       "t": 300
+      }
+     ],
+     "expect_status": 200
+    }
+   ],
+   "expected": {
+    "above": [],
+    "below": [
+     [
+      "$A",
+      240
+     ]
+    ]
+   }
+  },
+  {
+   "id": "Q-FAQ-WARM-01",
+   "category": "faq",
+   "description": "every comparison with an indicator is false until it has enough candles",
+   "rules": [
+    {
+     "key": "pos",
+     "user": "u1",
+     "rule": {
+      "name": "pos",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1min",
+         "time_period": 3
+        }
+       },
+       "op": "gt",
+       "right": {
+        "value": 0
+       }
+      }
+     }
+    },
+    {
+     "key": "neg",
+     "user": "u1",
+     "rule": {
+      "name": "neg",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "left": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1min",
+         "time_period": 3
+        }
+       },
+       "op": "lt",
+       "right": {
+        "value": 0
+       }
+      }
+     }
+    },
+    {
+     "key": "price",
+     "user": "u1",
+     "rule": {
+      "name": "price",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "left": {
+        "price": {}
+       },
+       "op": "gt",
+       "right": {
+        "indicator": {
+         "name": "sma",
+         "interval": "1min",
+         "time_period": 3
+        }
+       }
+      }
+     }
+    }
+   ],
+   "steps": [
+    {
+     "post": [
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 0
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 20
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 40
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 60
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 80
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 100
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 120
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 140
+      },
+      {
+       "symbol": "$A",
+       "price": 100,
+       "t": 160
+      },
+      {
+       "symbol": "$A",
+       "price": 101,
+       "t": 180
+      },
+      {
+       "symbol": "$A",
+       "price": 101,
+       "t": 200
+      },
+      {
+       "symbol": "$A",
+       "price": 101,
+       "t": 220
+      }
+     ],
+     "expect_status": 200
+    }
+   ],
+   "expected": {
+    "pos": [
+     [
+      "$A",
+      180
+     ]
+    ],
+    "neg": [],
+    "price": [
+     [
+      "$A",
+      180
+     ]
+    ]
+   }
+  },
+  {
+   "id": "Q-FAQ-CROSS-01",
+   "category": "faq",
+   "description": "an indicator crossing inside all is true only on the tick that closes the candle",
+   "rules": [
+    {
+     "key": "any_price",
+     "user": "u1",
+     "rule": {
+      "name": "any_price",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "all": [
+        {
+         "left": {
+          "indicator": {
+           "name": "sma",
+           "interval": "1min",
+           "time_period": 2
+          }
+         },
+         "op": "crosses_above",
+         "right": {
+          "value": 100
+         }
+        },
+        {
+         "left": {
+          "price": {}
+         },
+         "op": "gt",
+         "right": {
+          "value": 0
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "key": "later_price",
+     "user": "u1",
+     "rule": {
+      "name": "later_price",
+      "symbols": [
+       "$A"
+      ],
+      "condition": {
+       "all": [
+        {
+         "left": {
+          "indicator": {
+           "name": "sma",
+           "interval": "1min",
+           "time_period": 2
+          }
+         },
+         "op": "crosses_above",
+         "right": {
+          "value": 100
+         }
+        },
+        {
+         "left": {
+          "price": {}
+         },
+         "op": "gt",
+         "right": {
+          "value": 105
+         }
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "steps": [
+    {
+     "post": [
+      {
+       "symbol": "$A",
+       "price": 99,
+       "t": 0
+      },
+      {
+       "symbol": "$A",
+       "price": 99,
+       "t": 20
+      },
+      {
+       "symbol": "$A",
+       "price": 99,
+       "t": 40
+      },
+      {
+       "symbol": "$A",
+       "price": 99,
+       "t": 60
+      },
+      {
+       "symbol": "$A",
+       "price": 99,
+       "t": 80
+      },
+      {
+       "symbol": "$A",
+       "price": 99,
+       "t": 100
+      },
+      {
+       "symbol": "$A",
+       "price": 102,
+       "t": 120
+      },
+      {
+       "symbol": "$A",
+       "price": 102,
+       "t": 140
+      },
+      {
+       "symbol": "$A",
+       "price": 102,
+       "t": 160
+      },
+      {
+       "symbol": "$A",
+       "price": 104,
+       "t": 180
+      },
+      {
+       "symbol": "$A",
+       "price": 106,
+       "t": 200
+      },
+      {
+       "symbol": "$A",
+       "price": 106,
+       "t": 220
+      },
+      {
+       "symbol": "$A",
+       "price": 106,
+       "t": 240
+      },
+      {
+       "symbol": "$A",
+       "price": 106,
+       "t": 260
+      },
+      {
+       "symbol": "$A",
+       "price": 106,
+       "t": 280
+      }
+     ],
+     "expect_status": 200
+    }
+   ],
+   "expected": {
+    "any_price": [
+     [
+      "$A",
+      180
+     ]
+    ],
+    "later_price": []
+   }
+  },
+  {
    "id": "Q-RND-001",
    "category": "random",
    "rules": [

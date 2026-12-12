@@ -136,10 +136,12 @@ adds about 100 ms over the round trip (some of these may have been cache hits, b
 run had just asked for the same symbols), and a 100-tick `/eval/ticks` batch adds about 50 ms. The
 250 ticks/s the suite prints is for sequential requests over this link, not the engine's capacity.
 
-Stream detection lag (`detected_at - triggered_at`) came out at about 0.01 ms on live alerts. That
-is not a real latency: it means `triggered_at` is the engine's receive time rather than the
-tick's own timestamp from Twelve Data, which the brief asks for. The suite now prints a warning
-when every lag is under 1 ms.
+Stream detection lag (`detected_at - triggered_at`) came out at about 0.01 ms on live alerts.
+That is correct: the organisers' FAQ (Dec 12) says a WebSocket event's timestamp is only the
+minute the price belongs to, the moment of the price is when the event arrives, and that arrival
+is `triggered_at`. Level 5 latency is measured from that arrival to `detected_at`. The Rust stream
+suite turns this into the gate S-LATENCY (max lag under 1 s). An earlier version of these docs
+called the small lag a bug; it is not.
 
 ## How to run
 

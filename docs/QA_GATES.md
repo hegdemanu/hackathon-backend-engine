@@ -37,7 +37,7 @@ Regenerate with `python3 evals/qa/gen_cases.py` (same seed, same file).
 
 ## The gates
 
-### Correctness: `ticks` (81 cases, 888 exact alerts)
+### Correctness: `ticks` (84 cases, 892 exact alerts)
 
 A case passes only if all of these hold:
 
@@ -55,6 +55,20 @@ period and `lower_band` is honoured; Q-OUT-03 that `macd` without `output` is th
 `macd_hist` crossing 0 fires exactly like `macd` crossing `macd_signal`. The reference evaluator
 computes bands with both population and sample deviation and MACD with both EMA seedings, and a
 case is kept only if every variant gives the same alerts.
+
+The organisers' FAQ answers of Dec 12 are pinned too:
+
+| Case | FAQ answer it pins |
+| --- | --- |
+| Q-FAQ-GAP-01 | an `EVAL:` symbol behaves like a real one: a minute with no ticks makes no candle, so `sma(2)` after a two-minute gap averages the last two candles that had ticks (our reading of "do what you'd do with a real symbol": Twelve Data has no candle for an interval without trades) |
+| Q-FAQ-WARM-01 | until an indicator has enough candles every comparison with it is false and nothing fires; the first tick after the third candle closes fires `sma(3) > 0` and `price > sma(3)` |
+| Q-FAQ-CROSS-01 | an indicator `crosses_above` inside `all` with a price condition is true only on the tick that closes the candle; if the price condition turns true one tick later, nothing fires |
+
+Not gated here: warm-up of real symbols from `/time_series` (live data only), and corrections
+(a WebSocket event with an older minute updates that closed candle's close).
+
+The stream suite's S-LATENCY gate follows FAQ 6: `triggered_at` is the event's arrival and
+`detected_at - triggered_at` must stay under 1 s.
 
 ### Correctness: `validation` (41 cases)
 

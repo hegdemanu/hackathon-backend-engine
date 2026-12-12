@@ -23,9 +23,6 @@ const ALERT_FIELDS: [&str; 6] = [
 const ORDER_TOLERANCE_MS: f64 = 500.0;
 /// Level 5 asks for detection under this.
 const LEVEL5_LATENCY_MS: f64 = 1_000.0;
-/// A live tick cannot reach the engine this fast: lag below it means `triggered_at` was taken
-/// from the engine's own clock (receive time), not from the tick's timestamp.
-const IMPLAUSIBLE_LAG_MS: f64 = 1.0;
 
 pub struct StreamConfig {
     /// How long to wait for the expected alerts.
@@ -214,7 +211,7 @@ fn check_alert_shape(alerts: &[Value], created: &[Created<'_>], report: &mut Rep
         Section::Stream,
         "S-ORDER",
         out_of_order == 0,
-        "triggered_at is the tick time, not after detected_at",
+        "triggered_at (the event's arrival) is not after detected_at",
         Duration::ZERO,
     );
     report.add(
@@ -225,22 +222,17 @@ fn check_alert_shape(alerts: &[Value], created: &[Created<'_>], report: &mut Rep
         Duration::ZERO,
     );
     report.latency("detection lag (detected_at - triggered_at)", &lag_ms);
+    // The organisers' FAQ: for WebSocket events triggered_at is the event's arrival (the
+    // provider's timestamp is only the minute the price belongs to), and level 5 measures
+    // from that arrival to detected_at.
     let Some(max) = lag_ms.iter().copied().reduce(f64::max) else {
         return;
     };
-    if max < IMPLAUSIBLE_LAG_MS {
-        report.note(format!(
-            "every detection lag is under {IMPLAUSIBLE_LAG_MS} ms: triggered_at looks like the engine's \
-             receive time, not the tick's own timestamp, so this cannot measure latency"
-        ));
-    } else {
-        let verdict = if max < LEVEL5_LATENCY_MS {
-            "within"
-        } else {
-            "over"
-        };
-        report.note(format!(
-            "max detection lag {max:.1} ms is {verdict} the level 5 bound of {LEVEL5_LATENCY_MS} ms"
-        ));
-    }
+    report.add(
+        Section::Stream,
+        "S-LATENCY",
+        max < LEVEL5_LATENCY_MS,
+        format!("max arrival-to-detection lag {max:.1} ms is under the level 5 bound of {LEVEL5_LATENCY_MS} ms"),
+        Duration::ZERO,
+    );
 }
