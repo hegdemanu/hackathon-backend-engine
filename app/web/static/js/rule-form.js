@@ -12,9 +12,10 @@ import { TEMPLATES } from "./templates.js";
 const SYMBOL_SEPARATOR = /[\s,]+/;
 
 export class RuleForm {
-  constructor(root, { getUser, getLatestPrice, onCreated }) {
+  constructor(root, { getUser, getLatestPrice, onCreated, replaceDemo, clearDemos }) {
     this.getUser = getUser;
     this.getLatestPrice = getLatestPrice;
+    this.replaceDemo = replaceDemo;
     this.onCreated = onCreated;
     this.form = root.querySelector("form");
     this.name = root.querySelector("#rule-name");
@@ -32,6 +33,7 @@ export class RuleForm {
       h("button", { type: "button", class: "btn btn--card btn--small", onclick: () => this.load(t.build()) }, t.label)));
     root.querySelector("#demos").append(...DEMOS.map((d) =>
       h("button", { type: "button", class: "btn btn--card btn--small", title: d.hint, onclick: () => this.runDemo(d) }, d.label)));
+    root.querySelector("#demos-clear").addEventListener("click", () => this.guard(clearDemos));
     this.name.addEventListener("input", () => this.preview());
     this.symbols.addEventListener("input", () => this.preview());
     this.form.addEventListener("submit", (e) => { e.preventDefault(); this.save(); });
@@ -44,15 +46,28 @@ export class RuleForm {
     this.builder.reset(condition);
   }
 
-  // runDemo fills the form with a demo rule and creates it in one click.
-  runDemo(demo) {
+  // runDemo fills the form with a demo rule and creates it in one click,
+  // replacing the earlier rule of the same demo so repeats don't pile up.
+  async runDemo(demo) {
+    let rule;
     try {
-      this.load(demo.build({ latestPrice: this.getLatestPrice }));
+      rule = demo.build({ latestPrice: this.getLatestPrice });
     } catch (err) {
       this.showError(err.message);
       return;
     }
-    this.save();
+    this.load(rule);
+    await this.guard(() => this.replaceDemo(rule.name));
+    await this.save({ demo: true });
+  }
+
+  // guard runs an action and shows its failure in the form.
+  async guard(action) {
+    try {
+      await action();
+    } catch (err) {
+      this.showError(err.message);
+    }
   }
 
   rule() {
@@ -75,7 +90,11 @@ export class RuleForm {
   }
 
   flashSaved(rule) {
-    this.saved.textContent = `Saved “${rule.name || rule.symbols.join(", ")}”. It is active now.`;
+    this.flash(`Saved “${rule.name || rule.symbols.join(", ")}”. It is active now.`);
+  }
+
+  flash(message) {
+    this.saved.textContent = message;
     this.saved.hidden = false;
   }
 
@@ -84,11 +103,11 @@ export class RuleForm {
     this.error.hidden = !message;
   }
 
-  async save() {
+  async save({ demo = false } = {}) {
     this.submit.disabled = true;
     try {
       const { rule } = await createRule(this.getUser(), this.rule());
-      this.onCreated(rule);
+      this.onCreated(rule, { demo });
     } catch (err) {
       this.showError(err.message);
     } finally {

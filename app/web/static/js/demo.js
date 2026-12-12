@@ -6,6 +6,7 @@ import { DEMO, OPERAND } from "./config.js";
 
 const isEvalSymbol = (symbol) => symbol.startsWith("EVAL:");
 export const usesEvalSymbols = (rule) => rule.symbols.some(isEvalSymbol);
+export const isDemoRule = (rule) => rule.name.startsWith(DEMO.namePrefix);
 
 // crossLevel pushes each EVAL: symbol of the rule just below, then just above
 // the demo level: the first tick re-arms a crosses_above rule, the second fires it.
@@ -30,7 +31,7 @@ export const DEMOS = Object.freeze([
     label: "Next BTC tick",
     hint: `Fires on the next live ${DEMO.liveSymbol} tick, usually within a second or two.`,
     build: () => ({
-      name: "Demo: BTC is trading",
+      name: `${DEMO.namePrefix}BTC is trading`,
       symbols: [DEMO.liveSymbol],
       condition: { left: price, op: "gt", right: { value: 0 } },
     }),
@@ -42,7 +43,7 @@ export const DEMOS = Object.freeze([
       const last = latestPrice(DEMO.liveSymbol);
       if (last === undefined) throw new Error(`Run "Next BTC tick" first so the page knows the live ${DEMO.liveSymbol} price.`);
       return {
-        name: `Demo: BTC leaves ${round(last)}`,
+        name: `${DEMO.namePrefix}BTC moves ${movePercent}`,
         symbols: [DEMO.liveSymbol],
         condition: {
           any: [
@@ -57,7 +58,7 @@ export const DEMOS = Object.freeze([
     label: "Test ticks",
     hint: `Sends ${DEMO.evalSymbol} across ${DEMO.evalLevel} through the engine's eval endpoint. Fires once per crossing, every time.`,
     build: () => ({
-      name: `Demo: ${DEMO.evalSymbol} crosses ${DEMO.evalLevel}`,
+      name: `${DEMO.namePrefix}${DEMO.evalSymbol} crosses ${DEMO.evalLevel}`,
       symbols: [DEMO.evalSymbol],
       condition: { left: price, op: "crosses_above", right: { value: DEMO.evalLevel } },
     }),

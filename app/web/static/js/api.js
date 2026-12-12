@@ -3,10 +3,18 @@
 
 import { api } from "./config.js";
 
+const SERVER_ERROR_STATUS = 500;
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
+  }
+
+  // upstream tells failures of the engine or its data provider, whose raw text
+  // means nothing to a trader, from 4xx reasons that say what to fix.
+  get upstream() {
+    return this.status >= SERVER_ERROR_STATUS;
   }
 }
 

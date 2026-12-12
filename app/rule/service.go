@@ -21,6 +21,9 @@ const (
 	maxRulesPerUser = 1000
 	maxNameLen      = 200
 	maxBodySize     = 64 << 10
+	maxSymbolLen    = 64
+	maxUserIDLen    = 128 // matches the path check in httpx.ValidUserID
+	idRandomBytes   = 8   // 64 random bits per rule id
 )
 
 // Listener is told about rule changes, so the stream can index them.
@@ -117,7 +120,7 @@ func cleanSymbols(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	for i, s := range in {
 		s = strings.TrimSpace(s)
-		if s == "" || len(s) > 64 || strings.ContainsAny(s, ",\x00 ") {
+		if s == "" || len(s) > maxSymbolLen || strings.ContainsAny(s, ",\x00 ") {
 			return nil, apperr.Invalid("symbols[%d]: %q is not a valid symbol", i, in[i])
 		}
 		if !seen[s] {
@@ -195,14 +198,14 @@ func (s *Service) Delete(userID, ruleID string) error {
 }
 
 func validUser(id string) error {
-	if id == "" || len(id) > 128 || strings.ContainsRune(id, 0) {
-		return apperr.Invalid("user_id must be 1 to 128 characters")
+	if id == "" || len(id) > maxUserIDLen || strings.ContainsRune(id, 0) {
+		return apperr.Invalid("user_id must be 1 to %d characters", maxUserIDLen)
 	}
 	return nil
 }
 
 func newID() string {
-	b := make([]byte, 8)
+	b := make([]byte, idRandomBytes)
 	_, _ = rand.Read(b)
 	return "r_" + hex.EncodeToString(b)
 }

@@ -36,6 +36,11 @@ func (s *Service) Backtest(ctx context.Context, r *rule.Rule, days int) ([]Alert
 	if r.Intraday() {
 		return nil, apperr.Invalid("backtest runs on daily candles; this rule uses intraday indicators")
 	}
+	for _, sym := range r.Symbols {
+		if rule.IsEval(sym) {
+			return nil, apperr.Invalid("%s gets its ticks from /eval/ticks and has no daily history to backtest", sym)
+		}
+	}
 	results := make([][]Alert, len(r.Symbols))
 	errs := make([]error, len(r.Symbols))
 	var wg sync.WaitGroup
@@ -63,7 +68,10 @@ func (s *Service) backtestSymbol(ctx context.Context, r *rule.Rule, sym string, 
 		return nil, err
 	}
 	start := max(len(days)-window, 0)
-	// The window starts in the state the day before it ended in.
+	// The window starts in the state the day before it ended in: a rule
+	// fires on a day its condition becomes true, so a condition that held
+	// before the window opened does not fire in it. This matches the
+	// organizers' public case F03 (a field true all window long, no alert).
 	active := start > 0 && evaluate(r, days, start-1, nil)
 	var out []Alert
 	for i := start; i < len(days); i++ {

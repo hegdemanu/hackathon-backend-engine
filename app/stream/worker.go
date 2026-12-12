@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -72,8 +74,8 @@ func (f *Feed) setConnected(up bool) {
 }
 
 // NewFeed returns a WebSocket feed for svc.
-func NewFeed(svc *Service, url, apiKey string) *Feed {
-	return &Feed{svc: svc, url: url, apiKey: apiKey}
+func NewFeed(svc *Service, wsURL, apiKey string) *Feed {
+	return &Feed{svc: svc, url: wsURL, apiKey: apiKey}
 }
 
 // Run connects and reconnects until ctx ends.
@@ -114,12 +116,21 @@ type wsMessage struct {
 	Message   string          `json:"message"`
 }
 
+// paramAPIKey carries the key on the WebSocket URL; redacted replaces it in
+// error text.
+const (
+	paramAPIKey = "apikey"
+	redacted    = "[redacted]"
+)
+
 func (f *Feed) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, f.url+"?apikey="+f.apiKey, nil)
+	conn, _, err := websocket.Dial(ctx, f.url+"?"+url.Values{paramAPIKey: {f.apiKey}}.Encode(), nil)
 	if err != nil {
-		return err
+		// The WebSocket API takes the key only in the URL, which dial errors
+		// quote: never let it reach a log.
+		return fmt.Errorf("websocket dial: %s", strings.ReplaceAll(err.Error(), f.apiKey, redacted))
 	}
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(readLimitBytes)
@@ -170,8 +181,13 @@ func (f *Feed) session(ctx context.Context) error {
 				return
 			}
 			var m wsMessage
-			if json.Unmarshal(data, &m) == nil {
-				msgs <- m
+			if json.Unmarshal(data, &m) != nil {
+				continue
+			}
+			select {
+			case msgs <- m:
+			case <-ctx.Done(): // the session ended: do not block on a full buffer
+				return
 			}
 		}
 	}()

@@ -26,8 +26,8 @@ import (
 
 // Buckets the stream persists to.
 const (
-	StateBucket  = "rule_state"   // rule id + symbol -> active flag, present only while active
-	SymbolBucket = "symbol_state" // symbol -> last tick time and snapshot
+	StateBucket  = "symbol_rule_state" // symbol + rule id -> active flag, present only while active
+	SymbolBucket = "symbol_state"      // symbol -> last tick time and snapshot
 )
 
 // shardBuffer bounds the ticks queued per shard worker.
@@ -40,8 +40,13 @@ const (
 	warmRetryDelay = 10 * time.Second
 )
 
+// maxClockSkew is how far ahead of our clock an eval tick for a real symbol
+// may be dated. Real symbols run on the wall clock, and a tick far in the
+// future would make every live tick look out of order and freeze the symbol.
+const maxClockSkew = time.Minute
+
 // EvalPrefix marks symbols that only get ticks from POST /eval/ticks.
-const EvalPrefix = "EVAL:"
+const EvalPrefix = rule.EvalPrefix
 
 // Tick is one price update.
 type Tick struct {
@@ -295,6 +300,11 @@ func (s *Service) apply(t Tick) bool {
 	s.commit.enqueue(write{
 		apply:    func(tx *bolt.Tx) error { return persist(tx, fired, changed, nil) },
 		received: t.Received,
+		failed: func() {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			st.undo(changed)
+		},
 	})
 	return true
 }
@@ -402,6 +412,9 @@ func (s *Service) IngestBatch(ticks []Tick) error {
 		if math.IsNaN(t.Price) || math.IsInf(t.Price, 0) || t.Price <= 0 {
 			return apperr.Invalid("ticks[%d]: price must be a positive number", i)
 		}
+		if !strings.HasPrefix(t.Symbol, EvalPrefix) && t.Time.After(s.now().Add(maxClockSkew)) {
+			return apperr.Invalid("ticks[%d]: %s runs on the wall clock, so its timestamp cannot be in the future", i, t.Symbol)
+		}
 		if !seen[t.Symbol] {
 			seen[t.Symbol] = true
 			names = append(names, t.Symbol)
@@ -448,6 +461,9 @@ func (s *Service) IngestBatch(ticks []Tick) error {
 	})
 	if err != nil {
 		obs.StoreErrors.WithLabelValues(obs.OpEvalTicks).Inc()
+		for _, st := range locked {
+			st.undo(changed)
+		}
 		return fmt.Errorf("save eval ticks: %w", err)
 	}
 	return nil
@@ -551,6 +567,22 @@ func (st *symbolState) apply(t Tick, now func() time.Time) ([]*alert.Alert, []st
 	return fired, changed
 }
 
+// undo puts back the rule flags that changed did not get saved: a rule
+// whose alert was lost is inactive again, so the next tick that meets it
+// fires. A flag a later tick already changed is left alone. Callers hold
+// st.mu.
+func (st *symbolState) undo(changed []stateChange) {
+	for i := len(changed) - 1; i >= 0; i-- {
+		c := changed[i]
+		if c.symbol != st.symbol {
+			continue
+		}
+		if j, ok := st.rules.byID[c.ruleID]; ok && st.rules.hot[j].active == c.active {
+			st.rules.hot[j].active = !c.active
+		}
+	}
+}
+
 // priceSlot is the price's index in a symbol's values; newSymbolState
 // claims it first.
 const priceSlot = 0
@@ -612,7 +644,7 @@ func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols [
 		return cmp.Or(strings.Compare(a.UserID, b.UserID), a.DetectedAt.Compare(b.DetectedAt))
 	})
 	slices.SortStableFunc(changed, func(a, b stateChange) int {
-		return cmp.Or(strings.Compare(a.ruleID, b.ruleID), strings.Compare(a.symbol, b.symbol))
+		return cmp.Or(strings.Compare(a.symbol, b.symbol), strings.Compare(a.ruleID, b.ruleID))
 	})
 	for _, a := range fired {
 		if err := alert.Insert(tx, a); err != nil {
@@ -751,7 +783,39 @@ func (s *Service) loadActive(ruleID, sym string) bool {
 	return active
 }
 
-func stateKey(ruleID, sym string) []byte { return []byte(ruleID + "\x00" + sym) }
+// stateKey orders rule state by symbol, so the flags one tick changes sit
+// on the same pages: bbolt copies every page a commit touches.
+func stateKey(ruleID, sym string) []byte { return []byte(sym + "\x00" + ruleID) }
+
+// legacyStateBucket held rule state keyed by rule id, then symbol.
+const legacyStateBucket = "rule_state"
+
+// MigrateState moves rule state from the legacy bucket to StateBucket,
+// rewriting keys to symbol-first order, so an upgrade keeps every active
+// flag and no rule fires twice. It is a no-op once the legacy bucket is gone.
+func MigrateState(db *bolt.DB) error {
+	return db.Update(func(tx *bolt.Tx) error {
+		old := tx.Bucket([]byte(legacyStateBucket))
+		if old == nil {
+			return nil
+		}
+		dst, err := tx.CreateBucketIfNotExists([]byte(StateBucket))
+		if err != nil {
+			return err
+		}
+		err = old.ForEach(func(k, v []byte) error {
+			ruleID, sym, ok := strings.Cut(string(k), "\x00")
+			if !ok {
+				return nil
+			}
+			return dst.Put(stateKey(ruleID, sym), v)
+		})
+		if err != nil {
+			return err
+		}
+		return tx.DeleteBucket([]byte(legacyStateBucket))
+	})
+}
 
 // Stats reports index sizes, for health checks and the load test.
 func (s *Service) Stats() (symbols, rules int) {

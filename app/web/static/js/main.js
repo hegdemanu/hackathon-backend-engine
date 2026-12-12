@@ -4,6 +4,7 @@
 import { listRules } from "./api.js";
 import { STORAGE_KEYS, USER_ID_MAX_LENGTH } from "./config.js";
 import { AlertFeed } from "./alerts-view.js";
+import { isDemoRule } from "./demo.js";
 import { RuleForm } from "./rule-form.js";
 import { RulesView } from "./rules-view.js";
 
@@ -25,9 +26,14 @@ const feed = new AlertFeed(document.querySelector("#alerts"), { onAlerts: (alert
 const form = new RuleForm(document.querySelector("#new-rule"), {
   getUser,
   getLatestPrice: (symbol) => feed.latestPrice(symbol),
-  onCreated: (rule) => {
-    rules.add(rule);
+  onCreated: (rule, options) => {
+    rules.add(rule, options);
     form.flashSaved(rule);
+  },
+  replaceDemo: (name) => rules.deleteWhere((r) => r.name === name),
+  clearDemos: async () => {
+    const removed = await rules.deleteWhere(isDemoRule);
+    form.flash(removed ? `Removed ${removed} demo ${removed === 1 ? "alert" : "alerts"}.` : "No demo alerts to remove.");
   },
 });
 

@@ -2,7 +2,7 @@
 // when it last fired, a 30-day backtest preview and delete.
 
 import { backtest, deleteRule } from "./api.js";
-import { BACKTEST_DAYS } from "./config.js";
+import { BACKTEST_DAYS, BACKTEST_SEEDED_NOTE, BACKTEST_UNAVAILABLE, TICKS_UNAVAILABLE } from "./config.js";
 import { canBacktest, describeCondition, ruleMode } from "./condition.js";
 import { crossLevel, usesEvalSymbols } from "./demo.js";
 import { clear, h } from "./dom.js";
@@ -33,15 +33,25 @@ export class RulesView {
     this.render();
   }
 
-  // add shows a new rule. A demo rule on EVAL: symbols gets its test ticks
-  // right away; otherwise, when daily candles can replay it, its backtest runs
-  // so the trader sees how often it would fire.
-  add(rule) {
+  // add shows a new rule. A rule on EVAL: symbols gets its test ticks right
+  // away; otherwise, unless it is a live demo, its backtest runs when daily
+  // candles can replay it, so the trader sees how often it would fire.
+  add(rule, { demo = false } = {}) {
     this.rules.unshift(rule);
     this.render();
     const panel = this.previews.get(rule.rule_id);
     if (usesEvalSymbols(rule)) this.sendTicks(rule, panel);
-    else if (canBacktest(rule.condition)) this.preview(rule, panel);
+    else if (!demo && canBacktest(rule.condition)) this.preview(rule, panel);
+  }
+
+  // deleteWhere deletes every rule that matches, on the engine and here.
+  async deleteWhere(matches) {
+    const doomed = this.rules.filter(matches);
+    await Promise.all(doomed.map((r) => deleteRule(this.getUser(), r.rule_id)));
+    const ids = new Set(doomed.map((r) => r.rule_id));
+    this.rules = this.rules.filter((r) => !ids.has(r.rule_id));
+    this.render();
+    return doomed.length;
   }
 
   noteAlerts(alerts) {
@@ -77,9 +87,7 @@ export class RulesView {
         h("span", { class: "symbols" }, rule.symbols.map((s) => h("span", { class: "symbol" }, s))),
         h("span", { title: fired ? formatDateTime(fired) : "" }, fired ? `Last fired ${formatAgo(fired)}` : "Not fired yet")),
       h("div", { class: "entry-actions" },
-        canBacktest(rule.condition)
-          ? h("button", { type: "button", class: "link", onclick: () => this.preview(rule, preview) }, `Preview last ${BACKTEST_DAYS} days`)
-          : h("span", { class: "quiet" }, "Intraday indicators have no daily backtest"),
+        backtestAction(rule, () => this.preview(rule, preview)),
         usesEvalSymbols(rule) && h("button", { type: "button", class: "link", onclick: () => this.sendTicks(rule, preview) }, "Send test ticks"),
         this.deleteButton(rule)),
       preview);
@@ -91,7 +99,7 @@ export class RulesView {
       const alerts = await backtest(this.getUser(), rule.rule_id);
       el.replaceChildren(backtestSummary(alerts));
     } catch (err) {
-      el.replaceChildren(h("span", { class: "error" }, err.message));
+      el.replaceChildren(h("span", { class: "error", title: err.message }, err.upstream ? BACKTEST_UNAVAILABLE : err.message));
     }
   }
 
@@ -101,7 +109,7 @@ export class RulesView {
       const { accepted } = await crossLevel(rule);
       el.replaceChildren(h("span", { class: "quiet" }, `Sent ${accepted} ticks. The alert appears under Fired within seconds.`));
     } catch (err) {
-      el.replaceChildren(h("span", { class: "error" }, err.message));
+      el.replaceChildren(h("span", { class: "error", title: err.message }, err.upstream ? TICKS_UNAVAILABLE : err.message));
     }
   }
 
@@ -129,13 +137,24 @@ export class RulesView {
   }
 }
 
+// backtestAction offers the 30-day preview, or says why a rule has none: test
+// symbols have no history and intraday indicators can't be replayed on daily candles.
+function backtestAction(rule, onclick) {
+  if (usesEvalSymbols(rule)) return h("span", { class: "quiet" }, "Test symbols have no history to replay");
+  if (!canBacktest(rule.condition)) return h("span", { class: "quiet" }, "Intraday indicators have no daily backtest");
+  return h("button", { type: "button", class: "link", onclick }, `Preview last ${BACKTEST_DAYS} days`);
+}
+
+// backtestSummary counts the days the condition turned true, which is what
+// fires an alert; a condition true all along never turns true in the window.
 function backtestSummary(alerts) {
   const times = alerts.length === 1 ? "once" : `${alerts.length} times`;
   const headline = alerts.length
-    ? `Would have fired ${times} in the last ${BACKTEST_DAYS} trading days.`
-    : `Would not have fired in the last ${BACKTEST_DAYS} trading days.`;
+    ? `Turned true ${times} in the last ${BACKTEST_DAYS} trading days, so it would have fired ${times}.`
+    : `Didn't turn true in the last ${BACKTEST_DAYS} trading days, so it wouldn't have fired.`;
   return h("div", {},
     h("p", { class: "backtest-headline" }, headline),
+    alerts.length === 0 && h("p", { class: "quiet" }, BACKTEST_SEEDED_NOTE),
     alerts.length > 0 && h("ul", { class: "hits" }, alerts.map((a) =>
       h("li", {}, `${a.symbol} ${formatDate(a.triggered_at)}`))));
 }

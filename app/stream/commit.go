@@ -19,6 +19,7 @@ type write struct {
 	apply    func(*bolt.Tx) error
 	received time.Time    // live tick arrival, for the latency metric; zero for other writes
 	done     chan<- error // optional: receives the commit result
+	failed   func()       // optional: undoes in memory what the write failed to save
 }
 
 // committer is the single writer of the stream's state. bbolt allows one
@@ -102,6 +103,9 @@ func (c *committer) commit(batch []write) {
 		if err != nil {
 			obs.StoreErrors.WithLabelValues(obs.OpPersistTick).Inc()
 			slog.Error("save stream state", "err", err)
+			if w.failed != nil {
+				w.failed()
+			}
 		}
 		c.finish([]write{w}, err)
 	}
