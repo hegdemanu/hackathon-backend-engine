@@ -42,7 +42,10 @@ const (
 
 // Client limits.
 const (
-	requestTimeout  = 30 * time.Second
+	requestTimeout = 30 * time.Second
+	// listTimeout covers downloading a whole reference list: the stock
+	// list is about 60 MB.
+	listTimeout     = 5 * time.Minute
 	maxResponseSize = 32 << 20
 	// maxAttempts bounds retries after 429; each waits for the next minute.
 	maxAttempts = 3
@@ -56,6 +59,7 @@ type Client struct {
 	base    string
 	apiKey  string
 	http    *http.Client
+	lists   *http.Client // reference lists, with a longer timeout
 	limiter *Limiter
 	clock   clock.Clock
 
@@ -76,6 +80,7 @@ func NewClient(base, apiKey string, limiter *Limiter, clk clock.Clock) *Client {
 	return &Client{
 		base: strings.TrimRight(base, "/"), apiKey: apiKey,
 		http:    &http.Client{Timeout: requestTimeout},
+		lists:   &http.Client{Timeout: listTimeout},
 		limiter: limiter, clock: clk, cache: map[string]cached{},
 	}
 }
