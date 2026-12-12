@@ -165,10 +165,9 @@ func TestFieldValueReadsBothResponseShapes(t *testing.T) {
 	}
 }
 
-// A backtest replays the rule as if created when the window opens: a
-// condition that holds all along fires once, on the window's first day,
-// as a new live rule fires on its first evaluation.
-func TestBacktestFiresOnFirstDayWhenAlreadyTrue(t *testing.T) {
+// A backtest reports days a condition became true: one that holds all
+// window long, and the day before it, fires nothing (public case F03).
+func TestBacktestDoesNotFireWhenTrueBeforeTheWindow(t *testing.T) {
 	var fx fixture
 	readJSON(t, "testdata/public_candles.json", &fx)
 	loader := NewLoader(&fx)
@@ -186,8 +185,8 @@ func TestBacktestFiresOnFirstDayWhenAlreadyTrue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(alerts) != 1 {
-		t.Fatalf("alerts = %+v, want one on the first day of the window", alerts)
+	if len(alerts) != 0 {
+		t.Fatalf("alerts = %+v, want none: the condition held before the window", alerts)
 	}
 }
 

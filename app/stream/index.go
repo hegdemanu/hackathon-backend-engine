@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 
@@ -162,15 +163,28 @@ func (rs *ruleSet) visit(prev, cur float64, hasPrev bool, fn func(int32)) {
 	if len(rs.pending) > 0 {
 		for _, i := range rs.pending {
 			fn(i)
-			rs.insertSorted(i)
 		}
-		rs.pending = rs.pending[:0]
+		rs.mergePending()
 	}
 }
 
-func (rs *ruleSet) insertSorted(i int32) {
-	t := rs.hot[i].threshold
-	j := sort.Search(len(rs.bounds), func(j int) bool { return rs.bounds[j] > t })
-	rs.sorted = slices.Insert(rs.sorted, j, i)
-	rs.bounds = slices.Insert(rs.bounds, j, t)
+// mergePending moves the pending rules into the sorted list: sort them,
+// then merge the two sorted lists in one pass. After a restart every rule is
+// pending, so inserting them one by one would be O(n²).
+func (rs *ruleSet) mergePending() {
+	pending := rs.pending
+	slices.SortFunc(pending, func(a, b int32) int { return cmp.Compare(rs.hot[a].threshold, rs.hot[b].threshold) })
+	sorted := make([]int32, 0, len(rs.sorted)+len(pending))
+	bounds := make([]float64, 0, cap(sorted))
+	j := 0
+	for _, i := range pending {
+		t := rs.hot[i].threshold
+		for ; j < len(rs.sorted) && rs.bounds[j] <= t; j++ {
+			sorted, bounds = append(sorted, rs.sorted[j]), append(bounds, rs.bounds[j])
+		}
+		sorted, bounds = append(sorted, i), append(bounds, t)
+	}
+	rs.sorted = append(sorted, rs.sorted[j:]...)
+	rs.bounds = append(bounds, rs.bounds[j:]...)
+	rs.pending = rs.pending[:0]
 }

@@ -20,9 +20,9 @@ const (
 	// marketCloseHour is when a stock's daily candle is treated as closed,
 	// in the exchange's time zone. Assumption: US exchanges close at 16:00.
 	marketCloseHour = 16
-	// extraCandles are fetched beyond the window: the day before it, for
-	// crossings on its first day, one spare, and one in case today's candle
-	// is still open.
+	// extraCandles are fetched beyond the window: the day before it, whose
+	// state the window starts in, the day before that for that day's
+	// crossings, and one in case today's candle is still open.
 	extraCandles = 3
 	dateLayout   = "2006-01-02"
 	// DefaultBacktestDays is the window of a backtest that names none.

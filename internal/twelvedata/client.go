@@ -29,12 +29,15 @@ const (
 	paramInterval      = "interval"
 	paramOutputSize    = "outputsize"
 	paramTimezone      = "timezone"
-	paramAPIKey        = "apikey"
-	timezoneExchange   = "Exchange"
-	timezoneUTC        = "UTC"
-	statusError        = "error"
-	fieldDatetime      = "datetime"
-	fieldClose         = "close"
+	// The key goes in a header, never in the URL: Go's HTTP errors quote
+	// the URL, and errors reach logs.
+	headerAuthorization = "Authorization"
+	authScheme          = "apikey "
+	timezoneExchange    = "Exchange"
+	timezoneUTC         = "UTC"
+	statusError         = "error"
+	fieldDatetime       = "datetime"
+	fieldClose          = "close"
 )
 
 // Client limits.
@@ -143,7 +146,6 @@ func (c *Client) fetch(ctx context.Context, endpoint string, params map[string]s
 	for k, v := range params {
 		q.Set(k, v)
 	}
-	q.Set(paramAPIKey, c.apiKey)
 	u := c.base + "/" + endpoint + "?" + q.Encode()
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := c.limiter.Acquire(ctx); err != nil {
@@ -153,6 +155,7 @@ func (c *Client) fetch(ctx context.Context, endpoint string, params map[string]s
 		if err != nil {
 			return nil, err
 		}
+		req.Header.Set(headerAuthorization, authScheme+c.apiKey)
 		resp, err := c.http.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("twelve data %s: %w", endpoint, err)

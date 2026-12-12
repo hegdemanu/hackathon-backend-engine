@@ -68,10 +68,11 @@ func (s *Service) backtestSymbol(ctx context.Context, r *rule.Rule, sym string, 
 		return nil, err
 	}
 	start := max(len(days)-window, 0)
-	// The rule is replayed as if created when the window opens, the same
-	// way a new live rule fires on its first evaluation if its condition
-	// already holds. Crossings still compare with the day before the window.
-	active := false
+	// The window starts in the state the day before it ended in: a rule
+	// fires on a day its condition becomes true, so a condition that held
+	// before the window opened does not fire in it. This matches the
+	// organizers' public case F03 (a field true all window long, no alert).
+	active := start > 0 && evaluate(r, days, start-1, nil)
 	var out []Alert
 	for i := start; i < len(days); i++ {
 		values := map[string]float64{}

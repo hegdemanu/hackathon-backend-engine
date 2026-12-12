@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,4 +95,29 @@ func newTestClient(t *testing.T, api http.Handler, clk clock.Clock) *Client {
 		t.Fatal(err)
 	}
 	return NewClient(srv.URL, testKey, l, clk)
+}
+
+// The key travels in a header, so no URL, and no error quoting one, holds it.
+func TestKeyNeverInURLOrErrors(t *testing.T) {
+	var gotURL, gotAuth string
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURL, gotAuth = r.URL.String(), r.Header.Get(headerAuthorization)
+		_, _ = w.Write([]byte(seriesBody))
+	}), clock.System{})
+	if _, err := c.Bars(context.Background(), "BTC/USD", "1day", 1); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gotURL, testKey) || gotAuth != authScheme+testKey {
+		t.Fatalf("url %q auth %q: want the key only in the Authorization header", gotURL, gotAuth)
+	}
+
+	l, err := NewLimiter(testCredits, 0, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := NewClient("http://127.0.0.1:1", testKey, l, clock.System{})
+	_, err = down.Bars(context.Background(), "BTC/USD", "1day", 1)
+	if err == nil || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("error %v: want a failure that does not quote the key", err)
+	}
 }
