@@ -1,0 +1,56 @@
+package stream
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hegdemanu/hackathon-backend/app/rule"
+)
+
+const liveCross = `{"symbols":["BTC/USD"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":10}}}`
+
+// Live ticks go through the shard workers and the committer. Shutting down
+// must save every alert already detected, and the market state with it.
+func TestShutdownSavesQueuedAlerts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	db := openDB(t, path)
+	svc := NewService(db)
+	svc.RuleAdded(newRule(t, "cross", liveCross))
+	const crossings = 50
+	live := ticks("BTC/USD", zigzag(crossings)...)
+	var handled sync.WaitGroup
+	handled.Add(len(live))
+	svc.Observe(func(time.Duration) { handled.Done() })
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.Start(ctx, 4, time.Hour) // the flusher never runs before shutdown
+
+	for _, tk := range live {
+		tk.Received = time.Now()
+		svc.Submit(ctx, tk)
+	}
+	handled.Wait()
+	cancel()
+	svc.Wait()
+
+	if got := len(alertsOf(t, db)); got != crossings {
+		t.Fatalf("got %d alerts, want %d", got, crossings)
+	}
+	restarted := NewService(db)
+	restarted.RuleAdded(newRule(t, "cross", liveCross))
+	st := restarted.lookup("BTC/USD")
+	if !st.hasTick || st.cur[rule.PriceKey] != 11 {
+		t.Fatalf("market state after restart = %+v, want the last tick saved", st.cur)
+	}
+}
+
+// zigzag returns prices that cross 10 upwards n times, ending above it.
+func zigzag(n int) []float64 {
+	out := make([]float64, 0, 2*n)
+	for range n {
+		out = append(out, 9, 11)
+	}
+	return out
+}
