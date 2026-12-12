@@ -161,7 +161,7 @@ A new operator is one entry in `operators` (`app/rule/condition.go`). A new oper
 ## Assumptions
 
 - A stock's daily candle counts as closed after 16:00 in the exchange's time zone. Crypto and forex candles close at midnight UTC.
-- Multi-output indicators use the series named like the indicator (`macd`, `middle_band`) unless the operand sets `"output"`.
-- A rule that mixes intraday indicators with `1day` indicators or fields is rejected. Price-only rules run on both the stream and backtests.
+- A multi-line indicator picks its line with `"output"`, the key in the API's `values`; without it the rule uses the first line, `macd` for `macd` and `upper_band` for `bbands`. An unknown `output` is a `400` that lists the lines.
+- A rule that mixes stream intervals (`1min`, `5min`, `1h`) with `1day` indicators or `field` is a `400` with a reason: the two halves change on different clocks (every tick vs once a day), so any combined meaning would be a guess. Split it into a stream rule and a daily rule. `price` mixes with either: on the stream it is the tick, in a daily rule the daily close. Price-only rules run on both the stream and backtests.
 - A new daily rule is checked against the latest closed candle at once, and fires if its condition is already true there, like a new stream rule on its first tick.
 - A live alert's `triggered_at` is the tick's timestamp from Twelve Data, as the brief defines it. Twelve Data rounds WebSocket timestamps down to the minute, so `detected_at - triggered_at` on live alerts reads up to 60 s even though detection takes milliseconds; eval ticks carry exact timestamps and show the real latency.

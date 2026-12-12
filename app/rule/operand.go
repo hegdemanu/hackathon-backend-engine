@@ -215,6 +215,12 @@ func parseIndicator(raw json.RawMessage) (Operand, error) {
 			return nil, fmt.Errorf("parameter %q must be a number or a string", k)
 		}
 	}
+	if err := indicator.ValidateOutput(indicator.Name(name), ind.Output); err != nil {
+		return nil, err
+	}
+	if ind.Output == "" {
+		ind.Output = indicator.DefaultOutput(indicator.Name(name))
+	}
 	if !iv.Daily {
 		if err := indicator.Validate(indicator.Name(name), indicator.Spec{Output: ind.Output, Params: ind.Params}); err != nil {
 			return nil, fmt.Errorf("on interval %s: %w", ivName, err)

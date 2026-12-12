@@ -592,7 +592,7 @@
                   },
                   "output": {
                     "type": "string",
-                    "description": "Series of a multi-output indicator, such as macd_signal or upper_band"
+                    "description": "Line of a multi-line indicator: macd, macd_signal, macd_hist for macd; upper_band, middle_band, lower_band for bbands. Default: the first line (macd, upper_band). Unknown lines are a 400."
                   }
                 },
                 "required": [
