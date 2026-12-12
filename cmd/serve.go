@@ -59,6 +59,10 @@ func serve(*cobra.Command, []string) error {
 	}
 	defer func() { _ = db.Close() }()
 
+	if err := stream.MigrateState(db); err != nil {
+		return fmt.Errorf("migrate rule state: %w", err)
+	}
+
 	limiter, err := twelvedata.NewLimiter(cfg.CreditsPerMinute, cfg.InteractiveCredit, clock.System{})
 	if err != nil {
 		return err

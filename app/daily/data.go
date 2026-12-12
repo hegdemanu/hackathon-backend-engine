@@ -6,6 +6,8 @@ package daily
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -18,9 +20,9 @@ const (
 	// marketCloseHour is when a stock's daily candle is treated as closed,
 	// in the exchange's time zone. Assumption: US exchanges close at 16:00.
 	marketCloseHour = 16
-	// extraCandles are fetched beyond the window: the previous day for
-	// crossings, the day before for the starting state, and one in case
-	// today's candle is still open.
+	// extraCandles are fetched beyond the window: the day before it, for
+	// crossings on its first day, one spare, and one in case today's candle
+	// is still open.
 	extraCandles = 3
 	dateLayout   = "2006-01-02"
 	// DefaultBacktestDays is the window of a backtest that names none.
@@ -186,11 +188,12 @@ func upstream(sym string, err error) error {
 	var apiErr *twelvedata.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case 400:
-			return apperr.Invalid("%s: %s", sym, apiErr.Message)
-		case 404:
-			return apperr.Invalid("%s: symbol or indicator not found: %s", sym, apiErr.Message)
+		case http.StatusBadRequest, http.StatusNotFound:
+			// The provider's own wording names its parameters, not ours.
+			slog.Info("market data request rejected", "symbol", sym, "code", apiErr.Code, "message", apiErr.Message)
+			return apperr.Invalid("%s: unknown symbol, or no daily data for an indicator or field of this rule", sym)
 		}
 	}
-	return apperr.Upstream("%s: market data unavailable: %v", sym, err)
+	slog.Warn("market data unavailable", "symbol", sym, "err", err)
+	return apperr.Upstream("%s: market data is unavailable right now, try again shortly", sym)
 }

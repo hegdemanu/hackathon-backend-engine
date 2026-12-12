@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hegdemanu/hackathon-backend/app/rule"
+	bolt "go.etcd.io/bbolt"
 )
 
 const liveCross = `{"symbols":["BTC/USD"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":10}}}`
@@ -53,4 +54,28 @@ func zigzag(n int) []float64 {
 		out = append(out, 9, 11)
 	}
 	return out
+}
+
+// An upgrade from rule-first state keys keeps every active flag.
+func TestMigrateStateKeepsActiveFlags(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "db"))
+	err := db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucket([]byte(legacyStateBucket))
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte("r1\x00BTC/USD"), []byte{1})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second run finds nothing to do
+		if err := MigrateState(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewService(db)
+	if !svc.loadActive("r1", "BTC/USD") {
+		t.Fatal("the active flag was lost in the migration")
+	}
 }

@@ -4,6 +4,7 @@ package rule
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,13 @@ type Rule struct {
 
 	Condition *Condition `json:"-"` // nil for event rules
 }
+
+// EvalPrefix marks symbols that get their ticks only from POST /eval/ticks.
+// They behave like real symbols but have no market data at the provider.
+const EvalPrefix = "EVAL:"
+
+// IsEval reports whether sym is an eval symbol.
+func IsEval(sym string) bool { return strings.HasPrefix(sym, EvalPrefix) }
 
 // EventNews fires once for each fresh news item of a symbol.
 const EventNews = "news"

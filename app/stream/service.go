@@ -26,8 +26,8 @@ import (
 
 // Buckets the stream persists to.
 const (
-	StateBucket  = "rule_state"   // rule id + symbol -> active flag, present only while active
-	SymbolBucket = "symbol_state" // symbol -> last tick time and snapshot
+	StateBucket  = "symbol_rule_state" // symbol + rule id -> active flag, present only while active
+	SymbolBucket = "symbol_state"      // symbol -> last tick time and snapshot
 )
 
 // shardBuffer bounds the ticks queued per shard worker.
@@ -41,7 +41,7 @@ const (
 )
 
 // EvalPrefix marks symbols that only get ticks from POST /eval/ticks.
-const EvalPrefix = "EVAL:"
+const EvalPrefix = rule.EvalPrefix
 
 // Tick is one price update.
 type Tick struct {
@@ -612,7 +612,7 @@ func persist(tx *bolt.Tx, fired []*alert.Alert, changed []stateChange, symbols [
 		return cmp.Or(strings.Compare(a.UserID, b.UserID), a.DetectedAt.Compare(b.DetectedAt))
 	})
 	slices.SortStableFunc(changed, func(a, b stateChange) int {
-		return cmp.Or(strings.Compare(a.ruleID, b.ruleID), strings.Compare(a.symbol, b.symbol))
+		return cmp.Or(strings.Compare(a.symbol, b.symbol), strings.Compare(a.ruleID, b.ruleID))
 	})
 	for _, a := range fired {
 		if err := alert.Insert(tx, a); err != nil {
@@ -751,7 +751,39 @@ func (s *Service) loadActive(ruleID, sym string) bool {
 	return active
 }
 
-func stateKey(ruleID, sym string) []byte { return []byte(ruleID + "\x00" + sym) }
+// stateKey orders rule state by symbol, so the flags one tick changes sit
+// on the same pages: bbolt copies every page a commit touches.
+func stateKey(ruleID, sym string) []byte { return []byte(sym + "\x00" + ruleID) }
+
+// legacyStateBucket held rule state keyed by rule id, then symbol.
+const legacyStateBucket = "rule_state"
+
+// MigrateState moves rule state from the legacy bucket to StateBucket,
+// rewriting keys to symbol-first order, so an upgrade keeps every active
+// flag and no rule fires twice. It is a no-op once the legacy bucket is gone.
+func MigrateState(db *bolt.DB) error {
+	return db.Update(func(tx *bolt.Tx) error {
+		old := tx.Bucket([]byte(legacyStateBucket))
+		if old == nil {
+			return nil
+		}
+		dst, err := tx.CreateBucketIfNotExists([]byte(StateBucket))
+		if err != nil {
+			return err
+		}
+		err = old.ForEach(func(k, v []byte) error {
+			ruleID, sym, ok := strings.Cut(string(k), "\x00")
+			if !ok {
+				return nil
+			}
+			return dst.Put(stateKey(ruleID, sym), v)
+		})
+		if err != nil {
+			return err
+		}
+		return tx.DeleteBucket([]byte(legacyStateBucket))
+	})
+}
 
 // Stats reports index sizes, for health checks and the load test.
 func (s *Service) Stats() (symbols, rules int) {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hegdemanu/hackathon-backend/app/rule"
+	"github.com/hegdemanu/hackathon-backend/internal/apperr"
 	"github.com/hegdemanu/hackathon-backend/internal/twelvedata"
 )
 
@@ -161,5 +162,42 @@ func TestFieldValueReadsBothResponseShapes(t *testing.T) {
 		if got, ok := fieldValue(c.doc, field); !ok || got != c.want {
 			t.Errorf("%s = %v, %v; want %v", c.field, got, ok, c.want)
 		}
+	}
+}
+
+// A backtest replays the rule as if created when the window opens: a
+// condition that holds all along fires once, on the window's first day,
+// as a new live rule fires on its first evaluation.
+func TestBacktestFiresOnFirstDayWhenAlreadyTrue(t *testing.T) {
+	var fx fixture
+	readJSON(t, "testdata/public_candles.json", &fx)
+	loader := NewLoader(&fx)
+	loader.now = func() time.Time { return time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC) }
+	var sym string
+	for s := range fx.Candles {
+		sym = s
+		break
+	}
+	r, err := rule.Parse("u", strings.NewReader(`{"symbols":["`+sym+`"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alerts, err := NewService(loader).Backtest(context.Background(), r, DefaultBacktestDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 {
+		t.Fatalf("alerts = %+v, want one on the first day of the window", alerts)
+	}
+}
+
+func TestBacktestRejectsEvalSymbols(t *testing.T) {
+	r, err := rule.Parse("u", strings.NewReader(`{"symbols":["EVAL:DEMO"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewService(nil).Backtest(context.Background(), r, DefaultBacktestDays)
+	if apperr.KindOf(err) != apperr.KindInvalid || !strings.Contains(err.Error(), "no daily history") {
+		t.Fatalf("error = %v, want a 400 explaining EVAL symbols have no history", err)
 	}
 }

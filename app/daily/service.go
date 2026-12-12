@@ -36,6 +36,11 @@ func (s *Service) Backtest(ctx context.Context, r *rule.Rule, days int) ([]Alert
 	if r.Intraday() {
 		return nil, apperr.Invalid("backtest runs on daily candles; this rule uses intraday indicators")
 	}
+	for _, sym := range r.Symbols {
+		if rule.IsEval(sym) {
+			return nil, apperr.Invalid("%s gets its ticks from /eval/ticks and has no daily history to backtest", sym)
+		}
+	}
 	results := make([][]Alert, len(r.Symbols))
 	errs := make([]error, len(r.Symbols))
 	var wg sync.WaitGroup
@@ -63,8 +68,10 @@ func (s *Service) backtestSymbol(ctx context.Context, r *rule.Rule, sym string, 
 		return nil, err
 	}
 	start := max(len(days)-window, 0)
-	// The window starts in the state the day before it ended in.
-	active := start > 0 && evaluate(r, days, start-1, nil)
+	// The rule is replayed as if created when the window opens, the same
+	// way a new live rule fires on its first evaluation if its condition
+	// already holds. Crossings still compare with the day before the window.
+	active := false
 	var out []Alert
 	for i := start; i < len(days); i++ {
 		values := map[string]float64{}
