@@ -33,6 +33,7 @@ const (
 	// symbolsPerMessage keeps subscribe messages small when a restart
 	// resubscribes the whole market at once.
 	symbolsPerMessage = 100
+	millisPerSecond   = 1000
 )
 
 // Feed streams prices from the Twelve Data WebSocket into the service and
@@ -177,13 +178,14 @@ func (f *Feed) session(ctx context.Context) error {
 
 var errStale = errors.New("websocket went quiet")
 
-// liveTick stamps a provider price with its arrival time. Twelve Data's
-// timestamps are rounded down to the minute, so the arrival time is the most
-// precise tick time we have; it is never earlier than the provider's.
+// liveTick stamps a provider price with the provider's timestamp: the brief
+// defines triggered_at as the tick's time, and the same time places the tick
+// in the candle the API builds. Twelve Data rounds it down to the minute.
+// Without a timestamp the arrival time is used.
 func liveTick(m wsMessage, received time.Time) Tick {
 	at := received
-	if provider := time.UnixMilli(int64(m.Timestamp * 1000)).UTC(); provider.After(at) {
-		at = provider
+	if m.Timestamp > 0 {
+		at = time.UnixMilli(int64(m.Timestamp * millisPerSecond)).UTC()
 	}
 	return Tick{Symbol: m.Symbol, Price: m.Price, Time: at, Received: received}
 }
