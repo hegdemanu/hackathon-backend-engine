@@ -553,14 +553,14 @@ curl -s https://buoyant-pebble-180.fly.dev/readyz
 </tbody></table></div>
 <p><b>Speed-up (d02c7bc, merged: main 1f35c2b, Fly v21):</b> same VM, cores 2 and 4. 4 cores 600,212 ticks/s (+6%), G-CORES x2.03 from 2 to 4 cores, G-SYMBOLS x0.73 (fail, by 0.02), G-SYMBOLS-EVAL x0.78, G-MEMORY x1.00, G-TARGET p99 3.5 ms, G-HOT p99 3.3 ms. Every Linux run of G-SYMBOLS falls between x0.73 and x0.77, so we report it as at the bar, not over it.</p>
 <h3 style="margin-top:22px">Throughput: ticks and rule checks per second</h3>
-<p class="mute">Each tick covers every rule on its own symbol, so rule checks/s = ticks/s × rules per symbol. This is the loadtest’s own rule-ticks/s figure. The core sweep has 20,000 users × 5 rules on 2,000 symbols, which is 50 rules per symbol.</p>
-<div class="scroll"><table class="stack"><thead><tr><th>Run (4 vCPU Ubuntu VM)</th><th>Ticks/s</th><th>Rule checks/s</th></tr></thead><tbody>
-<tr><td>Final build (speed-up), alerts firing</td><td>600,212</td><td>30.0M</td></tr>
-<tr><td>Before the speed-up (8224e55), alerts firing</td><td>567,661</td><td>28.4M</td></tr>
-<tr><td>4x users on 4x symbols (8224e55)</td><td>419,868</td><td>21.0M</td></tr>
-<tr><td>Tick path only, flat prices, nothing fires (8224e55)</td><td>844,489</td><td>42.2M</td></tr>
-<tr><td>G-TARGET: 1M users, 200 rules per symbol, rate fixed at 5,000 ticks/s</td><td>5,000 (offered)</td><td>1.0M at p99 3 ms: a latency test, not the ceiling</td></tr>
-<tr><td>Startup: rules loaded from disk</td><td>—</td><td>about 105k rules/s (1M rules serving in 9.5 s)</td></tr>
+<p class="mute">Each tick covers every rule on its own symbol, so rule checks/s = ticks/s × rules per symbol. This is the loadtest’s own rule-ticks/s figure. The first rows push ticks as fast as the engine takes them, so their latency is mostly time queued; the G-TARGET row sends a realistic 5,000 ticks/s and shows the latency a trader sees. The core sweep has 20,000 users × 5 rules on 2,000 symbols, which is 50 rules per symbol.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Run (4 vCPU Ubuntu VM)</th><th>Ticks/s</th><th>Rule checks/s</th><th>Latency, tick to alert saved</th></tr></thead><tbody>
+<tr><td>Final build (speed-up), alerts firing</td><td>600,212</td><td>30.0M</td><td>p50 33 ms, p99 140 ms (flat out: queueing)</td></tr>
+<tr><td>Before the speed-up (8224e55), alerts firing</td><td>567,661</td><td>28.4M</td><td>p50 28 ms, p99 165 ms (flat out: queueing)</td></tr>
+<tr><td>4x users on 4x symbols (8224e55)</td><td>419,868</td><td>21.0M</td><td>not recorded by the gate</td></tr>
+<tr><td>Tick path only, flat prices, nothing fires (8224e55)</td><td>844,489</td><td>42.2M</td><td>not recorded (no alerts)</td></tr>
+<tr><td>G-TARGET: 1M users, 200 rules per symbol, rate fixed at 5,000 ticks/s</td><td>5,000 (offered)</td><td>1.0M: a latency test, not the ceiling</td><td>final build p50 24 µs, p99 3.5 ms, max 22 ms; before the speed-up p50 23 µs, p99 3.0 ms</td></tr>
+<tr><td>Startup: rules loaded from disk</td><td>—</td><td>about 105k rules/s (1M rules serving in 9.5 s)</td><td>—</td></tr>
 </tbody></table></div>
 <p id="linux2" class="mute">The CPU profile puts the remaining G-SYMBOLS loss in Go’s garbage collector and JSON encoding on the firing path, not in locks, lookups or storage.</p>
 </div></section>
