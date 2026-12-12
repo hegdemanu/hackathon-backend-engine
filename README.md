@@ -2,6 +2,8 @@
 
 Traders describe market events as rules. The engine checks them on every tick from the Twelve Data WebSocket and on daily candles, and records exactly one alert each time a rule's condition becomes true.
 
+**Live:** https://buoyant-pebble-180.fly.dev (trader UI at `/`, API docs at `/openapi.json`). The organizers' public evals pass against it: `python3 evals/run_evals.py --url https://buoyant-pebble-180.fly.dev` (Levels 1 to 3, including a kill -9 restart with `--save-state` / `--after-restart`).
+
 ## Run
 
 ```bash

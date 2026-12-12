@@ -310,3 +310,15 @@ platforms (sources in the linked pages):
 Not covered by a black-box gate yet (needs a fake Twelve Data server): HTTP 200 with
 `"status": "error"` bodies, 429 bursts and back-off, WebSocket subscription caps (1,500 symbols on
 the 610 plan), and outlier ticks.
+
+## Known limit at submission: G-SYMBOLS on the Mac
+
+G-SYMBOLS (4x users on 4x symbols keeps at least 75% of ticks/s) still fails on the Mac (arm64, `profile_gate.py --cores 1,4`). On a 4-core Linux VM it passes.
+
+| Build | Mac G-SYMBOLS | Linux, 4 cores |
+| --- | --- | --- |
+| engine 14237dd | x0.65 | |
+| append-log 8224e55 (shipped in main) | x0.69 | x0.77, pass |
+| append-log follow-up d02c7bc (not shipped) | x0.71 to x0.73 | |
+
+In the d02c7bc runs every other gate passed: G-SYMBOLS-EVAL x0.85 to x0.91, G-STORM exactly once with p99 7 ms, G-RESTART 2.5 to 3.6 s, G-TARGET p99 15 to 22 ms, G-PROFILE 4%. The append-only log removed the storage cost. What remains is GC and allocation pressure on the alert-firing path: on the Mac, madvise and span scanning are the top functions. It is not the B-tree writes. The tick path alone (G-SYMBOLS-EVAL) is flat.
