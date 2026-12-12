@@ -4,6 +4,8 @@ Traders describe market events as rules. The engine checks them on every tick fr
 
 **Live:** https://buoyant-pebble-180.fly.dev (trader UI at `/`, API docs at `/openapi.json`). The organizers' public evals pass against it: `python3 evals/run_evals.py --url https://buoyant-pebble-180.fly.dev` (Levels 1 to 3, including a kill -9 restart with `--save-state` / `--after-restart`).
 
+**Design:** [docs/hld.html](docs/hld.html) is an interactive high-level and low-level design of the engine. Download it and open it in a browser.
+
 ## Run
 
 ```bash
