@@ -19,6 +19,7 @@ import (
 	"github.com/hegdemanu/hackathon-backend/app/news"
 	"github.com/hegdemanu/hackathon-backend/app/rule"
 	"github.com/hegdemanu/hackathon-backend/app/stream"
+	"github.com/hegdemanu/hackathon-backend/app/symbol"
 	"github.com/hegdemanu/hackathon-backend/app/web"
 	"github.com/hegdemanu/hackathon-backend/internal/clock"
 	"github.com/hegdemanu/hackathon-backend/internal/httpx"
@@ -70,7 +71,9 @@ func serve(*cobra.Command, []string) error {
 		return err
 	}
 	td := twelvedata.NewClient(cfg.RESTURL, cfg.APIKey, limiter, clock.System{})
+	symbols := symbol.NewCatalog()
 	rules := rule.NewService(rule.NewRepository(db))
+	rules.UseResolver(symbols)
 	streamSvc := stream.NewService(db)
 	rules.Subscribe(streamSvc)
 	loader := daily.NewLoader(td)
@@ -105,11 +108,14 @@ func serve(*cobra.Command, []string) error {
 	obs.WatchStream(streamSvc)
 	obs.WatchCredits(limiter)
 	background.Go(func() { obs.RunReporter(ctx, cfg.StatsEvery) })
+	// The reference lists are public, so the catalog loads with or without
+	// a key.
+	background.Go(func() { symbol.NewWorker(td, symbols).Run(ctx) })
 
 	probes := health.NewController(store.Pinger{DB: db}, streamSvc, feed)
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router(probes, rules, streamSvc, alert.NewRepository(db), daily.NewService(loader)),
+		Handler:           router(probes, rules, streamSvc, alert.NewRepository(db), daily.NewService(loader), symbols),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 	}
 	admin := &http.Server{
@@ -150,7 +156,7 @@ func loadRules(rules *rule.Service, streamSvc *stream.Service) error {
 
 // router builds the HTTP API with an explicit middleware chain.
 // RequestID runs first so the logger, metrics and recovery all see the id.
-func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service) *gin.Engine {
+func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Service, alerts *alert.Repository, bt *daily.Service, symbols *symbol.Catalog) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(httpx.RequestID(), httpx.Logger(), httpx.Metrics(), httpx.Recovery(), httpx.ValidUserID())
@@ -161,6 +167,9 @@ func router(probes *health.Controller, rules *rule.Service, streamSvc *stream.Se
 	rule.NewController(rules).Register(r)
 	alert.NewController(alerts).Register(r)
 	daily.NewController(rules, bt).Register(r)
-	stream.NewController(streamSvc).Register(r)
+	ticks := stream.NewController(streamSvc)
+	ticks.UseResolver(symbols)
+	ticks.Register(r)
+	symbol.NewController(symbols).Register(r)
 	return r
 }

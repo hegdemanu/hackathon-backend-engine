@@ -2,14 +2,13 @@
 // preview and the exact JSON that will be sent.
 
 import { createRule } from "./api.js";
-import { FIRING_POLICY, MIXED_RULE_WARNING, RULE_MODE } from "./config.js";
+import { FIRING_POLICY, MIXED_RULE_WARNING, RULE_MODE, SYMBOL_PICKER } from "./config.js";
 import { canBacktest, describeCondition, ruleMode } from "./condition.js";
 import { ConditionBuilder } from "./builder.js";
 import { h } from "./dom.js";
 import { DEMOS } from "./demo.js";
+import { SymbolPicker } from "./symbol-picker.js";
 import { TEMPLATES } from "./templates.js";
-
-const SYMBOL_SEPARATOR = /[\s,]+/;
 
 export class RuleForm {
   constructor(root, { getUser, getLatestPrice, onCreated, replaceDemo, clearDemos }) {
@@ -19,7 +18,8 @@ export class RuleForm {
     this.onCreated = onCreated;
     this.form = root.querySelector("form");
     this.name = root.querySelector("#rule-name");
-    this.symbols = root.querySelector("#rule-symbols");
+    this.symbols = new SymbolPicker(root.querySelector("#symbol-picker"), () => this.preview());
+    root.querySelector("#symbol-hint").textContent = SYMBOL_PICKER.hint;
     this.sentence = root.querySelector("#rule-sentence");
     this.mode = root.querySelector("#rule-mode");
     this.json = root.querySelector("#rule-json");
@@ -35,14 +35,13 @@ export class RuleForm {
       h("button", { type: "button", class: "btn btn--card btn--small", title: d.hint, onclick: () => this.runDemo(d) }, d.label)));
     root.querySelector("#demos-clear").addEventListener("click", () => this.guard(clearDemos));
     this.name.addEventListener("input", () => this.preview());
-    this.symbols.addEventListener("input", () => this.preview());
     this.form.addEventListener("submit", (e) => { e.preventDefault(); this.save(); });
     this.builder.render();
   }
 
   load({ name, symbols, condition }) {
     this.name.value = name;
-    this.symbols.value = symbols.join(", ");
+    this.symbols.set(symbols);
     this.builder.reset(condition);
   }
 
@@ -71,8 +70,7 @@ export class RuleForm {
   }
 
   rule() {
-    const symbols = this.symbols.value.split(SYMBOL_SEPARATOR).map((s) => s.trim().toUpperCase()).filter(Boolean);
-    return { name: this.name.value.trim(), symbols: [...new Set(symbols)], condition: this.builder.condition() };
+    return { name: this.name.value.trim(), symbols: this.symbols.values, condition: this.builder.condition() };
   }
 
   preview() {

@@ -48,7 +48,18 @@
       </div>
       <form novalidate>
         <div class="fields">
-          <label class="field">Symbols <input id="rule-symbols" placeholder="EUR/USD, BTC/USD" required></label>
+          <div class="field field--wide">
+            <label for="rule-symbols" id="rule-symbols-label">Symbols</label>
+            <div id="symbol-picker" class="picker">
+              <ul class="picker-chips" data-picker-chips aria-label="Chosen symbols"></ul>
+              <input id="rule-symbols" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                aria-controls="symbol-options" aria-describedby="symbol-hint" autocomplete="off" spellcheck="false"
+                placeholder="Search AAPL, Bitcoin, EUR/USD" required>
+              <ul id="symbol-options" class="picker-list" role="listbox" aria-labelledby="rule-symbols-label" hidden></ul>
+              <span class="visually-hidden" data-picker-status aria-live="polite"></span>
+            </div>
+            <span id="symbol-hint" class="picker-hint"></span>
+          </div>
           <label class="field">Name, optional <input id="rule-name" placeholder="EUR/USD breaks 1.085" maxlength="200"></label>
         </div>
         <div id="rule-builder" class="builder"></div>

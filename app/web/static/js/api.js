@@ -33,4 +33,5 @@ export const createRule = (user, rule) => request(api.rules(user), { method: "PO
 export const deleteRule = (user, ruleId) => request(api.rule(user, ruleId), { method: "DELETE" });
 export const listAlerts = async (user, since) => (await request(api.alerts(user, since))).alerts ?? [];
 export const backtest = async (user, ruleId) => (await request(api.backtest(user, ruleId))).alerts ?? [];
+export const searchSymbols = (query, limit, signal) => request(api.symbols(query, limit), { signal });
 export const sendTicks = (ticks) => request(api.evalTicks, { method: "POST", body: JSON.stringify({ ticks }) });

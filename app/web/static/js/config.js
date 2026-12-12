@@ -12,6 +12,7 @@ export const USER_ID_MAX_LENGTH = 128;
 
 export const STORAGE_KEYS = Object.freeze({
   userId: "alertengine.userId",
+  recentSymbols: "alertengine.recentSymbols",
 });
 
 export const api = Object.freeze({
@@ -22,7 +23,20 @@ export const api = Object.freeze({
   backtest: (user, rule) =>
     `/users/${encodeURIComponent(user)}/rules/${encodeURIComponent(rule)}/backtest?days=${BACKTEST_DAYS}`,
   evalTicks: "/eval/ticks",
+  symbols: (query, limit) => `/symbols?q=${encodeURIComponent(query)}&limit=${limit}`,
   openapi: "/openapi.json",
+});
+
+// The symbol picker: a search-as-you-type combobox over GET /symbols.
+export const SYMBOL_PICKER = Object.freeze({
+  searchDelayMs: 150, // typing pause before a search, so each keystroke doesn't call the API
+  resultLimit: 8,
+  recentMax: 6,
+  evalPrefix: "EVAL:",
+  groups: Object.freeze({ recent: "Recent", popular: "Popular" }),
+  kindLabels: Object.freeze({ stock: "Stock", forex: "Forex", crypto: "Crypto" }),
+  typedLabel: "Use as typed",
+  hint: "Search by ticker or company. Enter adds the highlighted symbol, or what you typed (EVAL: symbols too).",
 });
 
 // Demo alerts that fire within seconds, for showing the engine live.
