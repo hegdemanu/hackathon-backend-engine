@@ -131,7 +131,8 @@ real bbolt writes) and reads the CPU profile.
 | Gate | Pass means |
 | --- | --- |
 | G-CORES | throughput from 1 to N cores reaches at least 60% of linear: no global lock serialises ticks |
-| G-SYMBOLS | 4x users on 4x symbols (same rules per symbol) keeps at least 75% of the ticks/s: per-tick work depends on the tick's own symbol only, not on the user count |
+| G-SYMBOLS | 4x users on 4x symbols (same rules per symbol, same ticks per symbol) keeps at least 75% of the ticks/s: per-tick work depends on the tick's own symbol only, not on the user count |
+| G-SYMBOLS-EVAL | the same with flat prices (`loadtest --volatility 0`), so nothing fires: the tick path alone. If G-SYMBOLS fails while this passes, the loss is in the alert and state writes |
 | G-MEMORY | bytes per rule stay within x1.5 as rules grow 4x: memory is linear and bounded |
 | G-PROFILE | no single engine function above 25% of CPU and lock waiting under 15%: time goes to the Go runtime, syscalls and storage, which is where it should saturate |
 | G-TARGET | Manu's target: 1,000,000 users on 5,000 symbols, ticks offered at 5,000/s (every symbol once a second): p99 tick-to-alert-saved under 1 s and at most 2 KB per rule |
@@ -209,6 +210,30 @@ symbol, with 1,190 bytes per rule kept on the heap.
 
 The engine matches the scattered layout exactly. The same heap costs nothing when a symbol's hot
 bytes sit together, so the gate stays at x0.75 and the fix is a per-symbol contiguous arena.
+
+### Rerun on slot arrays (engine 4726f18, Dec 12, about 12:30 UTC)
+
+All gates pass except G-SYMBOLS: G-CORES x3.07 (77%), G-MEMORY 1,123 bytes per rule, G-TARGET p99
+36 ms, G-HOT p99 25 ms, G-STORM p99 8 ms exactly once, G-RESTART 2.8 s, G-PROFILE 3.5%.
+
+| Gate | Result |
+| --- | --- |
+| G-SYMBOLS | **fail**: 759k to 379k ticks/s (x0.50), same ticks per symbol |
+| G-SYMBOLS-EVAL | pass: 1.45M to 1.39M ticks/s (x0.96) with flat prices |
+
+So the tick path now scales with symbols, and the whole loss is in writing alerts and active
+flags. It is not the garbage collector: with `GOGC=off` the ratio is the same (x0.55).
+`boltbench/` is the control: 64 writes per commit into a bbolt tree of 100k or 400k keys,
+without fsync so only CPU counts:
+
+| Keys | random keys (like alerts keyed by user, state keyed by rule id) | appended keys |
+| --- | --- | --- |
+| 100,000 | 12.9 µs per write | 1.5 µs per write |
+| 400,000 | 15.3 µs per write | 1.2 µs per write |
+
+Random keys in one B-tree cost about 10x more than appends, and the cost grows as the tree grows;
+appends stay flat. That makes the remaining loss a choice in how the engine keys its writes, not a
+limit of the disk or of Go.
 
 ## Real-world failure modes behind the cases
 

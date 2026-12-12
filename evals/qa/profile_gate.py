@@ -11,6 +11,7 @@ the Go runtime, the OS or the hardware, never the design:
   G-CORES        throughput grows near-linearly with cores (no global lock)
   G-SYMBOLS      4x users on 4x symbols (same rules per symbol) keeps per-tick cost flat:
                  a tick only touches its own symbol's rules
+  G-SYMBOLS-EVAL the same with flat prices (nothing fires): the tick path alone, without alert writes
   G-MEMORY       bytes per rule stay constant as rules grow 4x (memory is linear, bounded)
   G-TARGET       the brief's scale target: millions of users on thousands of symbols, ticks at
                  a whole-market rate, p99 tick-to-alert-saved under 1 s, bounded memory per rule
@@ -201,12 +202,28 @@ def main():
     gate(results, "G-CORES", efficiency >= MIN_CORE_EFFICIENCY,
          f"{min(cores)} -> {top} cores: x{speedup:.2f} speedup, efficiency {efficiency:.0%} >= {MIN_CORE_EFFICIENCY:.0%}")
 
-    big = run_loadtest(binary, top, args.users * SCALE_FACTOR, args.symbols * SCALE_FACTOR, args.ticks,
+    # The same ticks per symbol in both runs, so per-symbol warm-up weighs the same.
+    big = run_loadtest(binary, top, args.users * SCALE_FACTOR, args.symbols * SCALE_FACTOR, args.ticks * SCALE_FACTOR,
                        args.rules_per_user, str(work / "cpu-big.pprof"))
     ratio = big["tps"] / sweep[top]["tps"]
     gate(results, "G-SYMBOLS", ratio >= MIN_SYMBOL_SCALE_RATIO,
-         f"{SCALE_FACTOR}x users on {SCALE_FACTOR}x symbols: {sweep[top]['tps']:,.0f} -> {big['tps']:,.0f} ticks/s "
-         f"(x{ratio:.2f} >= x{MIN_SYMBOL_SCALE_RATIO}); per-tick work follows its own symbol only")
+         f"{SCALE_FACTOR}x users on {SCALE_FACTOR}x symbols, same ticks per symbol: {sweep[top]['tps']:,.0f} -> "
+         f"{big['tps']:,.0f} ticks/s (x{ratio:.2f} >= x{MIN_SYMBOL_SCALE_RATIO}); per-tick work follows its own symbol only")
+    if has_flag(binary, "loadtest", "--volatility"):
+        # Flat prices: nothing fires, so this isolates the tick path (index, indicators,
+        # rule programs) from the alert and state writes. G-SYMBOLS failing while this
+        # passes puts the loss in the write path.
+        flat = ("--volatility", "0")
+        small_eval = run_loadtest(binary, top, args.users, args.symbols, args.ticks, args.rules_per_user,
+                                  str(work / "cpu-flat.pprof"), extra=flat)
+        big_eval = run_loadtest(binary, top, args.users * SCALE_FACTOR, args.symbols * SCALE_FACTOR,
+                                args.ticks * SCALE_FACTOR, args.rules_per_user, str(work / "cpu-flat-big.pprof"), extra=flat)
+        eval_ratio = big_eval["tps"] / small_eval["tps"]
+        gate(results, "G-SYMBOLS-EVAL", eval_ratio >= MIN_SYMBOL_SCALE_RATIO,
+             f"tick path only (flat prices, no alerts): {small_eval['tps']:,.0f} -> {big_eval['tps']:,.0f} ticks/s "
+             f"(x{eval_ratio:.2f} >= x{MIN_SYMBOL_SCALE_RATIO})")
+    else:
+        gate(results, "G-SYMBOLS-EVAL", False, "needs `loadtest --volatility` to run flat prices")
     growth = big["bytes_per_rule"] / sweep[top]["bytes_per_rule"]
     gate(results, "G-MEMORY", growth <= MAX_BYTES_PER_RULE_GROWTH,
          f"bytes per rule {sweep[top]['bytes_per_rule']:.0f} -> {big['bytes_per_rule']:.0f} at {SCALE_FACTOR}x rules "
