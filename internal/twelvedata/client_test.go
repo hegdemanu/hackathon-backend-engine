@@ -2,6 +2,7 @@ package twelvedata
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,5 +120,33 @@ func TestKeyNeverInURLOrErrors(t *testing.T) {
 	_, err = down.Bars(context.Background(), "BTC/USD", "1day", 1)
 	if err == nil || strings.Contains(err.Error(), testKey) {
 		t.Fatalf("error %v: want a failure that does not quote the key", err)
+	}
+}
+
+func TestSharedRequestSurvivesTheFirstCallerLeaving(t *testing.T) {
+	release := make(chan struct{})
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		_, _ = w.Write([]byte(seriesBody))
+	}), clock.System{})
+	first, leave := context.WithCancel(context.Background())
+	firstErr := make(chan error, 1)
+	go func() {
+		_, err := c.Get(first, endpointTimeSeries, map[string]string{paramSymbol: "BTC/USD"})
+		firstErr <- err
+	}()
+	second := make(chan error, 1)
+	go func() {
+		_, err := c.Get(context.Background(), endpointTimeSeries, map[string]string{paramSymbol: "BTC/USD"})
+		second <- err
+	}()
+
+	leave()
+	if err := <-firstErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("first caller: got %v, want context.Canceled", err)
+	}
+	close(release)
+	if err := <-second; err != nil {
+		t.Fatalf("second caller failed because the first left: %v", err)
 	}
 }

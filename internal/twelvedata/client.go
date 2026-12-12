@@ -98,21 +98,31 @@ func (c *Client) Get(ctx context.Context, endpoint string, params map[string]str
 		return body, nil
 	}
 	flight := strconv.Itoa(int(priorityOf(ctx))) + "|" + k
-	v, err, _ := c.group.Do(flight, func() (any, error) {
+	// The shared request must not fail because the caller that started it
+	// went away, so it runs detached (the HTTP timeout still bounds it), and
+	// each caller stops waiting when its own context ends.
+	shared := context.WithoutCancel(ctx)
+	results := c.group.DoChan(flight, func() (any, error) {
 		if body, ok := c.cached(k); ok {
 			return body, nil // filled by the other priority's flight
 		}
-		body, err := c.fetch(ctx, endpoint, params)
+		body, err := c.fetch(shared, endpoint, params)
 		if err != nil {
 			return nil, err
 		}
 		c.store(k, body, params)
 		return body, nil
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-results:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		body, _ := res.Val.([]byte) // the flight returns only []byte
+		return body, nil
 	}
-	return v.([]byte), nil
 }
 
 func (c *Client) cached(k string) ([]byte, bool) {

@@ -84,6 +84,7 @@ type Service struct {
 	lastTick   atomic.Int64        // unix nanos of the last live tick processed
 	commit     *committer          // the one writer of live ticks' alerts and state
 	workers    sync.WaitGroup      // shard workers and the committer
+	warmups    sync.WaitGroup      // indicator warm-ups in flight
 	observe    func(time.Duration) // optional: receive-to-saved latency of a tick
 
 	preloaded map[string]bool // active rule states read in one pass at startup
@@ -195,7 +196,7 @@ func (s *Service) warmStale(st *symbolState) {
 		return
 	}
 	for _, interval := range st.series.takeStale() {
-		go s.warmUp(st, interval)
+		s.warmups.Go(func() { s.warmUp(st, interval) })
 	}
 }
 
@@ -379,8 +380,12 @@ func (s *Service) flushOrLog() {
 	}
 }
 
-// Wait blocks until the workers started by Start have stopped.
-func (s *Service) Wait() { s.workers.Wait() }
+// Wait blocks until the workers started by Start and every indicator
+// warm-up have stopped. Warm-ups end when the UseHistory context does.
+func (s *Service) Wait() {
+	s.workers.Wait()
+	s.warmups.Wait()
+}
 
 // Submit hands a live tick to its symbol's worker, waiting while that
 // worker's queue is full. It gives up when ctx ends, since the workers stop

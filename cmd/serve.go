@@ -36,7 +36,9 @@ func init() {
   PORT                  HTTP port (default 8080)
   DB_PATH               database file (default alertengine.db)
   TWELVEDATA_API_KEY    Twelve Data key (required for live data)
-  CREDITS_PER_MINUTE    Twelve Data credit budget (default 610)
+  TWELVEDATA_URL        REST base URL (default https://api.twelvedata.com)
+  TWELVEDATA_WS_URL     WebSocket URL (default wss://ws.twelvedata.com/v1/quotes/price)
+  CREDITS_PER_MINUTE    Twelve Data credit budget (default 600, the plan's 610 less a skew margin)
   INTERACTIVE_CREDITS   credits a minute kept for backtests and warm-up (default 110)
   LOG_LEVEL             debug, info, warn or error (default info)
   ADMIN_PORT            private port for /metrics and pprof (default 9091)
@@ -53,7 +55,7 @@ func serve(*cobra.Command, []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	db, err := store.Open(cfg.DBPath, rule.Bucket, alert.Bucket, stream.StateBucket, stream.SymbolBucket, daily.StateBucket, news.SeenBucket)
+	db, err := store.Open(cfg.DBPath, buckets...)
 	if err != nil {
 		return err
 	}
